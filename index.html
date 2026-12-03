@@ -2310,6 +2310,7 @@ function render(){
     ...EPOS_PAGES,reorders:pageReorders,alerts:pageAlerts,deadstock:pageDead,expiry:pageExpiry,purchasing:pagePurchasing};
   $('#content').innerHTML=(pages[S.page]||pageOverview)();
   hydrate();
+  if(typeof ssReady!=='undefined'&&ssReady)ssSave();
 }
 function hydrate(){
   const bind=(sel,ev,fn)=>{const el=$(sel);if(el)el.addEventListener(ev,fn)};
@@ -2355,7 +2356,8 @@ document.addEventListener('click',e=>{
       modal({title:'Reset demo data?',body:`<p style="margin-top:0">This restores every generated product, purchase order, approval and waste record to the state you first saw. Nothing outside this browser session is affected.</p>`,
         foot:`<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="reset-confirm">Reset demo data</button>`}); break;
     case 'reset-confirm':
-      resetDB(); Object.assign(S,{store:'ALL',product:null,invSearch:'',invCat:'ALL',invSup:'ALL',invStatus:'ALL',poTab:'Draft'});
+      if(E.sales.length||DB.inventory.some(i=>i.id!==i.store+'-'+i.sku)){closeModal();toast('Reset blocked: this device contains registered products or receipts.','err');break;}
+      resetDB(); ssApplied={}; Object.assign(S,{store:'ALL',product:null,invSearch:'',invCat:'ALL',invSup:'ALL',invStatus:'ALL',poTab:'Draft'});
       closeModal(); buildStoreSel(); renderNav(); go('overview'); toast('Demo data reset'); break;
 
     case 'open-product': S.product=id; go('product'); break;
@@ -2375,6 +2377,8 @@ document.addEventListener('click',e=>{
         foot:`<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" style="background:var(--rose);border-color:var(--rose)" data-act="delete-confirm" data-id="${id}">Delete record</button>`});
       break; }
     case 'delete-confirm':
+      if(E.sales.some(s=>s.lines.some(l=>DB.inventory.some(i=>i.id===id&&i.sku===l.sku&&i.store===s.store)))){closeModal();toast('Cannot delete a product referenced by a saved receipt.','err');break;}
+      if(S.page==='pos')E.cart=[];
       DB.inventory=DB.inventory.filter(i=>i.id!==id); closeModal(); renderNav();
       if(S.page==='product') go('inventory'); else render(); toast('Product record deleted'); break;
 
@@ -2564,15 +2568,16 @@ function createPo(){
    and press Enter. Scanning either matches an existing product (fast
    "quick receive" of stock) or starts adding a brand-new product.
    ============================================================ */
-let scanStream=null, scanRAF=null;
+let scanStream=null, scanRAF=null, scanMode='inventory';
 function barcodeOf(prod){
   if(prod.barcode) return prod.barcode;
   const h=hash(prod.sku);
   return '5'+String(200000000000+(h%700000000000)).padStart(12,'0');
 }
 function findByBarcode(code){ return CATALOGUE.find(c=>barcodeOf(c)===code); }
-function scanModal(){
-  modal({title:'Scan a barcode',sub:'Add stock to an existing product, or start a new one, in seconds',
+function scanModal(mode='inventory'){
+  scanMode=mode;
+  modal({title:'Scan a barcode',sub:mode==='pos'?'Scan an item to add it to the cart, or register an unknown barcode.':'Add stock to an existing product, or start a new one, in seconds',
     body:`
       <div id="scanCamWrap" style="display:none;margin-bottom:14px">
         <video id="scanVideo" playsinline muted style="width:100%;border-radius:10px;background:#0D1526;max-height:240px;object-fit:cover"></video>
@@ -2618,7 +2623,7 @@ function stopCameraScan(){
 function submitScan(code){
   if(!code) return;
   stopCameraScan(); closeModal();
-  handleScan(code);
+  if(scanMode==='pos') eScan(code); else handleScan(code);
 }
 function handleScan(code){
   const product=findByBarcode(code);
@@ -2630,7 +2635,7 @@ function handleScan(code){
     toast(`Matched ${product.name} — confirm to stock it at ${storeOf(store).name}`);
     return;
   }
-  const sku='NEW-'+(1000+(hash(code)%9000));
+  const sku=ssNewSku(code);
   productModal(null,{sku,name:'',cat:CATS[0],cost:0.50,price:1.00,sup:SUPPLIERS[0].id,store,barcode:code});
   toast('New barcode — fill in the product details to add it');
 }
@@ -2644,55 +2649,68 @@ function quickReceiveModal(id,code){
 }
 function saveQuickReceive(id){
   const it=DB.inventory.find(i=>i.id===id);
-  const qty=Math.max(1,+$('#qrQty').value||1);
+  const qty=Number($('#qrQty').value);if(!Number.isSafeInteger(qty)||qty<1)return toast('Enter a positive whole quantity.','err');
   it.stock+=qty; it.lastRestock=TODAY;
   ledgerAdd(it,'Delivery received',qty,'Received via barcode scan — quick receive at the shelf.');
   closeModal(); renderNav(); render(); toast(`+${qty} units added to ${it.name}`);
 }
 
+let ssRegisterForPOS=false;
 function productModal(id, prefill){
+  ssRegisterForPOS=!!prefill?.pos;
   const it=id?DB.inventory.find(i=>i.id===id):null;
   const pf=prefill||{};
   modal({title:it?'Edit product':'Add product',sub:it?`${it.sku} · ${storeOf(it.store).name}`:(pf.barcode?`Scanned barcode ${pf.barcode}`:'Create a new inventory record in the demo workspace'),
     body:`<div class="grid" style="grid-template-columns:1fr 1fr;gap:14px">
       <label class="field" style="grid-column:span 2"><span>Product name</span><input type="text" id="pmName" value="${it?esc(it.name):esc(pf.name||'')}" placeholder="e.g. Sparkling Water 500ml"></label>
-      <label class="field"><span>SKU</span><input type="text" id="pmSku" value="${it?it.sku:esc(pf.sku||'')}" placeholder="DRK-0000"></label>
+      <label class="field"><span>SKU</span><input type="text" id="pmSku" value="${it?esc(it.sku):esc(pf.sku||'')}" placeholder="DRK-0000" ${it?'readonly':''}></label>
       <label class="field"><span>Category</span><select id="pmCat">${CATS.map(c=>`<option ${(it?it.cat:pf.cat)===c?'selected':''}>${c}</option>`).join('')}</select></label>
-      <label class="field"><span>Store</span><select id="pmStore">${STORES.map(s=>`<option value="${s.id}" ${(it?it.store:pf.store)===s.id?'selected':''}>${s.name}</option>`).join('')}</select></label>
+      <label class="field"><span>Store</span><select id="pmStore" ${it||pf.pos?'disabled':''}>${STORES.map(s=>`<option value="${s.id}" ${(it?it.store:pf.store)===s.id?'selected':''}>${s.name}</option>`).join('')}</select></label>
       <label class="field"><span>Supplier</span><select id="pmSup">${SUPPLIERS.map(s=>`<option value="${s.id}" ${(it?it.sup:pf.sup)===s.id?'selected':''}>${s.name}</option>`).join('')}</select></label>
       <label class="field"><span>Current stock</span><input type="number" id="pmStock" value="${it?it.stock:0}" min="0"></label>
       <label class="field"><span>Reorder point</span><input type="number" id="pmReorder" value="${it?it.reorder:24}" min="0"></label>
       <label class="field"><span>Unit cost (£)</span><input type="number" step="0.01" id="pmCost" value="${it?it.cost:(pf.cost??0.50)}"></label>
       <label class="field"><span>Retail price (£)</span><input type="number" step="0.01" id="pmPrice" value="${it?it.price:(pf.price??1.00)}"></label>
-      ${pf.barcode?`<label class="field" style="grid-column:span 2"><span>Scanned barcode</span><input type="text" id="pmBarcode" value="${esc(pf.barcode)}" readonly style="background:var(--sunk)"></label>`:''}
+      <label class="field" style="grid-column:span 2"><span>Product barcode (scan or type; leading zeros preserved)</span><input type="text" id="pmBarcode" autocomplete="off" value="${esc(it?(it.barcode||cat(it.sku)?.barcode||''):(pf.barcode||''))}" placeholder="Scan barcode here"></label>
     </div>`,
     foot:`<button class="btn" data-act="close-modal">Cancel</button>
-      <button class="btn primary" data-act="save-product" data-editing="${id||''}">${it?'Save changes':'Add product'}</button>`});
+      <button class="btn primary" data-act="save-product" data-editing="${id||''}">${it?'Save changes':pf.pos?'Save and add to cart':'Add product'}</button>`});
+  const bc=$('#pmBarcode'); if(bc)bc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#pmName').focus();}});
+  if(pf.barcode)$('#pmName').focus();
+}
+function ssNewSku(code){
+  const base='NEW-'+hash(code).toString(36).toUpperCase();let sku=base,n=1;
+  while(cat(sku)||DB.inventory.some(i=>i.sku===sku))sku=base+'-'+n++;
+  return sku;
 }
 function saveProduct(id){
   const v=s=>$(s).value;
-  const name=v('#pmName').trim(), sku=v('#pmSku').trim().toUpperCase();
-  if(!name||!sku){ toast('Product name and SKU are both required','!'); return; }
+  const name=v('#pmName').trim(),sku=v('#pmSku').trim().toUpperCase(),barcode=v('#pmBarcode').trim();
+  const store=v('#pmStore'),cost=Number(v('#pmCost')),price=Number(v('#pmPrice')),stock=Number(v('#pmStock')),reorder=Number(v('#pmReorder')),sup=v('#pmSup'),category=v('#pmCat');
+  if(!name||name.length>120||/[<>&"\x00-\x1f]/.test(name)||! /^[A-Z0-9._-]{1,48}$/.test(sku))return toast('Enter a valid name and SKU (letters, numbers, dots, dashes or underscores).','err');
+  if(barcode&&!/^[A-Za-z0-9._-]{1,80}$/.test(barcode))return toast('Barcode must use letters, numbers, dots, dashes or underscores.','err');
+  if(![cost,price,stock,reorder].every(Number.isFinite)||cost<0||price<0||!Number.isSafeInteger(stock)||stock<0||!Number.isSafeInteger(reorder)||reorder<0)return toast('Enter valid non-negative prices and whole stock quantities.','err');
+  if(DB.inventory.some(i=>i.store===store&&i.sku===sku&&i.id!==id))return toast('This SKU already exists in the selected store. Edit its record instead.','err');
+  if(barcode&&(CATALOGUE.some(p=>p.sku!==sku&&barcodeOf(p)===barcode)||DB.inventory.some(i=>i.sku!==sku&&eCode(i)===barcode)))return toast('Barcode is already assigned to another SKU.','err');
+  const p=cat(sku);
+  if(p&&barcode&&p.barcode&&p.barcode!==barcode&&!id)return toast('This SKU has a different registered barcode. Use a new SKU.','err');
+  if(!p)CATALOGUE.push({sku,name,cat:category,cost,price,pack:12,shelf:180,sup,base:0,dow:DOW_FLAT,cover:10,barcode:barcode||undefined});
+  else if(barcode)p.barcode=barcode;
+  if(barcode)DB.inventory.filter(i=>i.sku===sku).forEach(i=>i.barcode=barcode);
   if(id){
-    const it=DB.inventory.find(i=>i.id===id);
-    Object.assign(it,{name,sku,cat:v('#pmCat'),store:v('#pmStore'),sup:v('#pmSup'),
-      stock:+v('#pmStock'),reorder:+v('#pmReorder'),cost:+v('#pmCost'),price:+v('#pmPrice')});
-    toast('Product updated');
-  } else {
-    const store=v('#pmStore'), cost=+v('#pmCost'), price=+v('#pmPrice'), supV=v('#pmSup'), catV=v('#pmCat');
-    const barcodeEl=$('#pmBarcode');
-    if(!cat(sku)){
-      CATALOGUE.push({sku,name,cat:catV,cost,price,pack:12,shelf:180,sup:supV,base:3,dow:DOW_FLAT,cover:10,barcode:barcodeEl?barcodeEl.value:undefined});
-    }
-    DB.inventory.unshift({id:store+'-'+sku+'-'+Date.now(),name,sku,cat:catV,store,sup:supV,
-      stock:+v('#pmStock'),reorder:+v('#pmReorder'),cost,price,
-      pack:12,shelf:180,lastRestock:TODAY,expiry:addDays(TODAY,180),recent:0});
-    DB.sales[store+'|'+sku]=[];
-    const newIt=DB.inventory[0];
-    ledgerAdd(newIt,'Opening stock',newIt.stock,'Product added to the demo workspace'+(barcodeEl&&barcodeEl.value?` via barcode scan (${barcodeEl.value}).`:'.'));
-    toast('Product added — it has no sales history yet, so it cannot be forecast');
+    const it=DB.inventory.find(i=>i.id===id);if(!it)return;
+    const delta=stock-it.stock;
+    Object.assign(it,{name,cat:category,sup,stock,reorder,cost,price,barcode:barcode||p?.barcode});
+    if(delta)ledgerAdd(it,'Stock adjustment',delta,'Product record updated');
+  }else{
+    const it={id:store+'-'+sku+'-'+Date.now(),name,sku,cat:category,store,sup,stock,reorder,cost,price,barcode:barcode||p?.barcode,pack:12,shelf:180,lastRestock:TODAY,expiry:addDays(TODAY,180),recent:0};
+    DB.inventory.unshift(it);DB.sales[store+'|'+sku]=DB.sales[store+'|'+sku]||[];
+    ledgerAdd(it,'Opening stock',stock,'Product registered');
   }
-  closeModal(); renderNav(); render();
+  const addToCart=ssRegisterForPOS;ssRegisterForPOS=false;
+  closeModal();renderNav();render();toast(id?'Product updated':'Product registered on this device');
+  if(addToCart&&stock>0){E.q='';eAdd(sku);ssFocusScan();}
+  else if(addToCart)toast('Product saved, but opening stock is zero. Receive stock before selling.','err');
 }
 function importModal(){
   modal({title:'Import inventory CSV',sub:'The file structure is checked before anything is imported',
@@ -3197,13 +3215,37 @@ const eCode=it=>it.barcode||barcodeOf(cat(it.sku)||{sku:it.sku});
 function eApply(s,sign){ // sign +1 sale, -1 reversal
   s.lines.forEach(l=>{const it=eInv(s.store,l.sku);if(!it)return;
     it.stock-=sign*l.qty;
-    const ser=DB.sales[s.store+'|'+l.sku];if(ser&&ser.length)ser[ser.length-1]=Math.max(0,ser[ser.length-1]+sign*l.qty);
+    const ser=DB.sales[s.store+'|'+l.sku];if(ser){if(!ser.length)ser.push(0);ser[ser.length-1]=Math.max(0,ser[ser.length-1]+sign*l.qty);}
     ledgerAdd(it,sign>0?'Sale':'Refund',-sign*l.qty,(sign>0?'POS sale ':'POS void ')+s.id,s.id);});
 }
+const SS_STATE_KEY='smartstock_device_v1';
+let ssReady=false,ssApplied={},ssLastSaved='',ssStorageWarned=false,ssBusy=false;
+function ssSave(){
+  if(!ssReady)return;
+  try{
+    const snapshot=JSON.stringify({version:1,catalogue:CATALOGUE,db:DB,applied:ssApplied});
+    if(snapshot!==ssLastSaved){localStorage.setItem(SS_STATE_KEY,snapshot);ssLastSaved=snapshot;}
+  }catch(e){if(!ssStorageWarned){ssStorageWarned=true;toast('Device inventory could not be saved. Check browser storage before continuing.','err');}}
+}
+function ssRestore(){
+  try{
+    const raw=localStorage.getItem(SS_STATE_KEY);if(!raw)return;
+    const saved=JSON.parse(raw,(k,v)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)?new Date(v):v);
+    if(saved.version!==1||!Array.isArray(saved.catalogue)||!Array.isArray(saved.db?.inventory)||!saved.db?.sales||!saved.applied)throw Error('Invalid snapshot');
+    CATALOGUE.splice(0,CATALOGUE.length,...saved.catalogue);DB=saved.db;ssApplied=saved.applied;
+  }catch(e){toast('Saved inventory could not be restored. Stop and check device storage.','err');throw e;}
+}
 async function eInit(){
-  try{E.sales=(await idbDo('readonly',s=>s.getAll()))||[];}catch(e){E.sales=[];toast('Sales database unavailable: '+e.message,'err');}
-  E.sales.sort((a,b)=>a.ts-b.ts).filter(s=>!s.voided).forEach(s=>eApply(s,1));
-  renderNav();if(['pos','saleshist','overview','today'].includes(S.page))render();
+  try{
+    ssRestore(); E.sales=(await idbDo('readonly',s=>s.getAll()))||[];
+    E.sales.sort((a,b)=>a.ts-b.ts).forEach(s=>{
+      const previous=ssApplied[s.id]===true,active=!s.voided;
+      if(previous!==active)eApply(s,active?1:-1);
+      ssApplied[s.id]=active;
+    });
+    ssReady=true;ssSave();
+  }catch(e){toast('Local data unavailable — billing disabled: '+esc(e.message),'err');}
+  renderNav();go('today');
 }
 const eStore=()=>E.store||(E.store=(S.store!=='ALL'?S.store:STORES[0].id));
 const eLine=l=>{const it=eInv(eStore(),l.sku);return +(it.price*l.qty*(1-l.disc/100)).toFixed(2)};
@@ -3222,18 +3264,27 @@ function eResults(){
    <span style="text-align:right"><b>${money(it.price)}</b><br><small><span class="badge ${badgeClass(s)}">${s}</span> ${it.stock} in stock</small></span></button>`}).join('')||'<p class="muted">No matching products in this store.</p>';
 }
 function eAdd(sku,qty=1){
+  if(!ssReady)return toast('Local storage is not ready.','err');
   const it=eInv(eStore(),sku),l=E.cart.find(x=>x.sku===sku),n=(l?l.qty:0)+qty;
   if(n>it.stock){toast(`Only ${it.stock} of ${it.name} in stock`,'err');return}
-  l?l.qty=n:E.cart.push({sku,qty:1,disc:0});render();
+  l?l.qty=n:E.cart.push({sku,qty,disc:0});render();ssFocusScan();
 }
 function eQty(sku,v){const l=E.cart.find(x=>x.sku===sku),it=eInv(eStore(),sku);v=Math.floor(+v);
   if(!(v>=1)){E.cart=E.cart.filter(x=>x!==l);return render()}
   if(v>it.stock){toast(`Only ${it.stock} in stock`,'err');v=it.stock}l.qty=v;render()}
 function eDisc(sku,v){E.cart.find(x=>x.sku===sku).disc=clamp(+v||0,0,100);render()}
-function eSearchKey(e){
-  if(e.key!=='Enter')return;const q=E.q.trim();if(!q)return;
+function ssFocusScan(){const q=$('#epQ');if(q&&$('#overlay').hidden){q.focus();q.select();}}
+function eScan(raw){
+  const q=String(raw).trim();if(!q)return;
+  if(!ssReady)return toast('Local data is not ready. Billing is disabled.','err');
   const hit=DB.inventory.find(i=>i.store===eStore()&&(eCode(i)===q||i.sku.toLowerCase()===q.toLowerCase()));
-  if(hit){E.q='';eAdd(hit.sku)}else toast('No exact barcode/SKU match — pick from the list','err');
+  if(hit){E.q='';eAdd(hit.sku);ssFocusScan();return;}
+  if(!/^[A-Za-z0-9._-]{1,80}$/.test(q))return toast('No match. Search by product name or scan a valid barcode.','err');
+  const p=findByBarcode(q);
+  E.q='';productModal(null,p?{...p,store:eStore(),barcode:q,pos:true}:{sku:ssNewSku(q),name:'',cat:CATS[0],cost:0,price:0,sup:SUPPLIERS[0].id,store:eStore(),barcode:q,pos:true});
+}
+function eSearchKey(e){
+  if(e.key!=='Enter')return;e.preventDefault();eScan(E.q);
 }
 function pagePOS(){
   const st=eStore(),T=eTotals(),tender=+E.tender||0,change=+(tender-T.total).toFixed(2);
@@ -3246,7 +3297,7 @@ function pagePOS(){
    `<select onchange="E.store=this.value;E.cart=[];render()">${STORES.map(s=>`<option value="${s.id}" ${s.id===st?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`)+`
   <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px;align-items:start">
    <div class="card" style="padding:16px"><input id="epQ" placeholder="Scan barcode or search name / SKU…" value="${esc(E.q)}" style="width:100%;margin-bottom:10px" oninput="E.q=this.value;$('#epRes').innerHTML=eResults()" onkeydown="eSearchKey(event)" autofocus>
-    <div id="epRes" style="max-height:560px;overflow:auto">${eResults()}</div></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><button class="btn sm primary" onclick="ssFocusScan()">Scanner input</button><button class="btn sm" onclick="scanModal(\'pos\')">Camera scan</button><button class="btn sm" onclick="productModal(null,{store:eStore(),sku:ssNewSku(String(Date.now())),pos:true})">Register product</button></div><p class="muted tiny">USB/Bluetooth HID: focus scanner input; set scanner suffix to Enter. Unknown codes open registration.</p><div id="epRes" style="max-height:560px;overflow:auto">${eResults()}</div></div>
    <div class="card" style="padding:16px"><h3 style="margin:0 0 8px">Cart (${sum(E.cart.map(l=>l.qty))} items)</h3>
     ${E.cart.length?`<table style="width:100%"><thead><tr><th align="left">Item</th><th>Qty</th><th>Disc</th><th align="right">Total</th></tr></thead><tbody>${rows}</tbody></table>`:'<p class="muted">Cart is empty.</p>'}
     <hr><div style="display:flex;gap:8px;align-items:center">Order discount
@@ -3261,14 +3312,15 @@ function pagePOS(){
     <p class="muted" style="font-size:12px">Card payments are recorded against a reference from your external terminal; no payment gateway is connected.</p></div></div>`;
 }
 async function eCheckout(){
+  if(!ssReady||ssBusy||!E.cart.length)return;
   const st=eStore(),T=eTotals(),tender=+E.tender||0;
   for(const l of E.cart){const it=eInv(st,l.sku);if(l.qty>it.stock)return toast(`${it.name}: only ${it.stock} left`,'err')}
   if(E.method==='Cash'&&tender<T.total)return toast('Cash tendered is less than the total','err');
   const s={id:'R-'+Date.now().toString(36).toUpperCase(),ts:Date.now(),store:st,method:E.method,ref:E.ref,
    tender:E.method==='Cash'?tender:T.total,change:E.method==='Cash'?+(tender-T.total).toFixed(2):0,...T,cdisc:{...E.cd},voided:false,
    lines:E.cart.map(l=>{const it=eInv(st,l.sku);return{sku:l.sku,name:it.name,qty:l.qty,price:it.price,cost:it.cost,disc:l.disc,total:eLine(l)}})};
-  try{await idbDo('readwrite',o=>o.put(s))}catch(e){return toast('Sale NOT saved — database error: '+e.message,'err')}
-  eApply(s,1);E.sales.push(s);E.cart=[];E.cd.v=0;E.tender='';E.ref='';
+  ssBusy=true;try{await idbDo('readwrite',o=>o.put(s))}catch(e){ssBusy=false;return toast('Sale NOT saved — database error: '+esc(e.message),'err')}
+  eApply(s,1);E.sales.push(s);ssApplied[s.id]=true;ssBusy=false;ssSave();E.cart=[];E.cd.v=0;E.tender='';E.ref='';
   renderNav();render();receiptModal(s.id,true);
 }
 function receiptModal(id,fresh){
@@ -3282,13 +3334,23 @@ function receiptModal(id,fresh){
    <div style="display:flex;justify-content:space-between"><span>${s.method}${s.ref?' ref '+esc(s.ref):''}</span><span>${money(s.tender)}</span></div>
    ${s.method==='Cash'?`<div style="display:flex;justify-content:space-between"><span>Change</span><span>${money(s.change)}</span></div>`:''}</div>
    ${impact?`<h4>Stock impact</h4><ul style="font-size:13px">${impact}</ul>`:''}
-   <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" onclick="ePrint()">Print</button><button class="btn" onclick="closeModal()">Close</button></div>`});
+   <div style="display:flex;gap:8px;margin-top:12px"><select id="receiptWidth" aria-label="Receipt paper width"><option value="80">80 mm thermal</option><option value="58">58 mm thermal</option></select><button class="btn primary" onclick="ePrint(\'${s.id}\')">Print receipt</button><button class="btn" onclick="closeModal()">Close</button></div>`});
 }
-function ePrint(){const w=window.open('','','width=380,height=600');w.document.write('<body style="font-family:monospace">'+$('#rcpt').innerHTML+'</body>');w.document.close();w.print()}
+function ePrint(id){
+  const s=E.sales.find(x=>x.id===id);if(!s)return;
+  const width=$('#receiptWidth')?.value==='58'?58:80;
+  const w=window.open('','','width=420,height=650');if(!w)return toast('Print window blocked. Allow popups for this site.','err');
+  const sn=storeOf(s.store);
+  const lines=s.lines.map(l=>'<tr><td>'+esc(l.name)+'<br>'+l.qty+' × '+money(l.price)+(l.disc?' (−'+l.disc+'%)':'')+'</td><td>'+money(l.total)+'</td></tr>').join('');
+  w.document.open();
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Receipt '+esc(s.id)+'</title><style>@page{margin:0}*{box-sizing:border-box}body{margin:0 auto;padding:2mm;width:'+(width-8)+'mm;font:11px/1.4 monospace;color:#000;background:white}h2,p{margin:3px 0}.center{text-align:center}table{width:100%;border-collapse:collapse;table-layout:fixed}td{padding:4px 0;vertical-align:top;overflow-wrap:anywhere}td:last-child{text-align:right;width:34%}hr{border:0;border-top:1px dashed #000}.total{font-size:14px;font-weight:bold}</style></head><body><div class="center"><h2>SMARTSTOCK EPOS</h2><p>'+esc(sn.name)+'</p><p>'+esc(s.id)+'</p><p>'+esc(new Date(s.ts).toLocaleString('en-GB'))+'</p>'+(s.voided?'<h2>VOIDED</h2>':'')+'</div><hr><table>'+lines+'</table><hr>'+ (s.cd?'<p>Order discount: −'+money(s.cd)+'</p>':'')+'<p class="total">TOTAL: '+money(s.total)+'</p><p>'+esc(s.method)+': '+money(s.tender)+'</p>'+(s.method==='Cash'?'<p>Change: '+money(s.change)+'</p>':'')+'<hr><p class="center">Thank you for shopping!</p></body></html>');
+  w.document.close();w.focus();w.print();
+}
 async function eVoid(id){
+  if(!ssReady||ssBusy)return;
   const s=E.sales.find(x=>x.id===id);if(!s||s.voided||!confirm('Void this sale and return its stock?'))return;
-  s.voided=true;try{await idbDo('readwrite',o=>o.put(s))}catch(e){s.voided=false;return toast('Void failed: '+e.message,'err')}
-  eApply(s,-1);renderNav();render();toast('Sale voided, stock returned');
+  ssBusy=true;try{await idbDo('readwrite',o=>o.put({...s,voided:true}))}catch(e){ssBusy=false;return toast('Void failed: '+esc(e.message),'err')}
+  s.voided=true;eApply(s,-1);ssApplied[s.id]=false;ssBusy=false;ssSave();renderNav();render();toast('Sale voided, stock returned');
 }
 function pageSalesHist(){
   const q=E.hq.toLowerCase(),rows=[...E.sales].reverse().filter(s=>!q||s.id.toLowerCase().includes(q)||s.lines.some(l=>l.name.toLowerCase().includes(q)));
@@ -3601,9 +3663,6 @@ function overviewHealth(){
 EPOS_PAGES={today:pageToday,pos:pagePOS,saleshist:pageSalesHist};
 NAV[0].items.unshift({id:'today',label:'Today',icon:'M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'},{id:'pos',label:'Point of Sale',icon:'M3 6h18v12H3zM3 10h18M7 15h3'},{id:'saleshist',label:'Sales History',icon:'M8 3h8l4 5v13H4V8zM9 14h6M9 17h6'});
 eInit();
-
-renderNav();
-go('today');
 </script>
 <script>
 (() => {
