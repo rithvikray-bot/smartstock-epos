@@ -3605,5 +3605,28 @@ eInit();
 renderNav();
 go('today');
 </script>
+<script>
+(() => {
+  const status = document.createElement('div');
+  status.setAttribute('role', 'status');
+  status.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:130;padding:7px 12px;border-radius:8px;background:#0a1f4d;color:white;font:600 12px system-ui;box-shadow:0 2px 10px #0002;pointer-events:none';
+  document.body.append(status);
+  let ready = false;
+  function update() {
+    status.textContent = navigator.onLine ? (ready ? 'Offline ready' : 'Preparing offline access…') : (ready ? 'Offline mode · local device' : 'Offline · cache not verified');
+  }
+  window.addEventListener('online', update);
+  window.addEventListener('offline', update);
+  update();
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+      ready = true;
+      update();
+    }).catch(() => { status.textContent = 'Offline setup unavailable'; });
+  } else {
+    status.textContent = 'Offline setup needs HTTPS or localhost';
+  }
+})();
+</script>
 </body>
 </html>
