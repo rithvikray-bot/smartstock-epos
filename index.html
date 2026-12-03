@@ -570,7 +570,7 @@ tbody tr:hover{background:var(--sunk)}
         <div class="bt">Demo workspace</div>
         <p class="tiny">All records are generated. Reset to start the walkthrough again.</p>
         <button class="btn sm primary full" data-act="scan">Scan barcode</button>
-        <button class="btn sm full" onclick="ssCloudModal()">SQL database &amp; daily sales</button><button class="btn sm full" data-act="why-smartstock">Why SmartStock?</button>
+        <button class="btn sm full" onclick="ssCloudModal()">Shared workspace · desktop + mobile</button><button class="btn sm full" data-act="why-smartstock">Why SmartStock?</button>
         <button class="btn sm ghost full" onclick="ssStartClean()">Remove demo stock</button><button class="btn sm ghost full" onclick="ssExportDemoArchive()">Export pre-clean backup</button>
       </div>
     </div>
@@ -588,7 +588,7 @@ tbody tr:hover{background:var(--sunk)}
       <div class="tb-right">
         <select id="storeSel" style="width:auto;min-width:150px" class="hide-sm"></select>
         <button class="btn sm primary hide-sm" data-act="scan" title="Scan a barcode">📷 Scan</button>
-        <button id="ssCloudBadge" class="btn sm" onclick="ssCloudModal()">Local only</button><button class="btn sm" onclick="ssOfflineModal()">Offline app</button>
+        <button id="ssCloudBadge" class="btn sm" onclick="ssCloudModal()">Shared workspace</button><button class="btn sm" onclick="ssOfflineModal()">Offline app</button>
         <button class="bell" data-act="notifs" aria-label="Notifications">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
           <span class="dot"></span>
@@ -3817,10 +3817,11 @@ const idbDo=async(m,fn)=>{const d=await idb();return new Promise((ok,no)=>{const
 async function ssReadLocal(){
  const d=await idb();return new Promise((ok,no)=>{const t=d.transaction(['sales','workspace'],'readonly'),r=t.objectStore('sales').getAll(),w=t.objectStore('workspace').get('state');t.oncomplete=()=>ok({receipts:r.result||[],raw:w.result||null});t.onabort=()=>no(t.error||Error('Read aborted'));t.onerror=()=>no(t.error);});
 }
-async function ssLocalWrite(raw,receipt,restore){
+async function ssLocalWrite(raw,receipt,restore,cloudMeta){
  const d=await idb();return new Promise((ok,no)=>{
   const t=d.transaction(receipt||restore?['sales','workspace']:['workspace'],'readwrite');
   t.objectStore('workspace').put(raw,'state');
+  if(cloudMeta)t.objectStore('workspace').put(cloudMeta,'cloud-base');
   if(receipt)t.objectStore('sales').put(receipt);
   if(restore){const s=t.objectStore('sales');s.clear();restore.forEach(r=>s.put(r));}
   t.oncomplete=ok;t.onabort=()=>no(t.error||Error('Save aborted'));t.onerror=()=>no(t.error);
@@ -3836,7 +3837,7 @@ function eApply(s,sign){ // sign +1 sale, -1 reversal
 }
 const SS_STATE_KEY='smartstock_device_v1';
 let ssReady=false,ssApplied={},ssLastSaved='',ssStorageWarned=false,ssBusy=false,ssQueued='',ssQueue=Promise.resolve();
-function ssRaw(){return JSON.stringify({version:1,catalogue:CATALOGUE,db:DB,applied:ssApplied});}
+function ssRaw(){return JSON.stringify({version:1,catalogue:CATALOGUE,db:DB,applied:ssApplied,settings:CFG});}
 function ssSave(){
  if(!ssReady||ssBusy)return Promise.resolve(false);
  const raw=ssRaw();if(raw===ssQueued)return ssQueue;
@@ -3851,7 +3852,7 @@ function ssRestore(raw){
  if(!raw)return;
  const saved=JSON.parse(raw,(k,v)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)?new Date(v):v);
  if(saved.version!==1||!Array.isArray(saved.catalogue)||!Array.isArray(saved.db?.inventory)||!saved.db?.sales||!saved.applied)throw Error('Invalid snapshot');
- CATALOGUE.splice(0,CATALOGUE.length,...saved.catalogue);DB=saved.db;ssApplied=saved.applied;
+ CATALOGUE.splice(0,CATALOGUE.length,...saved.catalogue);DB=saved.db;ssApplied=saved.applied;if(saved.settings&&Number.isFinite(saved.settings.safetyDays)&&Number.isFinite(saved.settings.reviewPeriodCap))CFG={...CFG,safetyDays:saved.settings.safetyDays,reviewPeriodCap:saved.settings.reviewPeriodCap};
 }
 async function eInit(){
  try{
@@ -4307,77 +4308,115 @@ function overviewHealth(){
 EPOS_PAGES={today:pageToday,pos:pagePOS,saleshist:pageSalesHist};
 NAV[0].items.unshift({id:'today',label:'Today',icon:'M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'},{id:'pos',label:'Point of Sale',icon:'M3 6h18v12H3zM3 10h18M7 15h3'},{id:'saleshist',label:'Sales History',icon:'M8 3h8l4 5v13H4V8zM9 14h6M9 17h6'});
 
-/* Optional SQL-backed single-writer workspace. The access key is never saved to disk. */
-const SS_REV_KEY='smartstock_sql_revision_v1';
-let ssCloudKey='',ssCloudRev=0,ssCloudTimer=null,ssCloudSending=false,ssCloudBlocked=false,ssCloudLast='',ssCloudText='Local only',ssCloudNeedsSync=false;
+
+/* Private shared workspace. Revision-checked writes, automatic pull for clean devices.
+   Concurrent edits are preserved locally for manual reconciliation. */
+let ssCloudKey='',ssCloudRev=0,ssCloudTimer=null,ssCloudSending=false,ssCloudBlocked=false,ssCloudLast='',ssCloudText='Local only',ssCloudNeedsSync=false,ssCloudBase=null,ssCloudEpoch=0;
 function ssCloudStatus(t){ssCloudText=t;const el=$('#ssCloudBadge');if(el)el.textContent=t;const status=$('#ssCloudStatus');if(status)status.textContent=t;}
-function ssSnapshot(){return {version:1,catalogue:CATALOGUE,db:DB,applied:ssApplied};}
-function ssCloudData(){return JSON.stringify({snapshot:ssSnapshot(),receipts:E.sales});}
-function ssGetRev(){try{const n=localStorage.getItem(SS_REV_KEY);return n===null?null:Number(n);}catch(e){return null;}}
-function ssSetRev(n){ssCloudRev=n;localStorage.setItem(SS_REV_KEY,String(n));}
+function ssSnapshot(){return JSON.parse(ssRaw());}
+function ssCloudData(){return JSON.stringify({snapshot:ssSnapshot(),receipts:[...E.sales].sort((a,b)=>String(a.id).localeCompare(String(b.id)))});}
+function ssCanonical(v){if(Array.isArray(v))return v.map(ssCanonical);if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,ssCanonical(v[k])]));return v;}
+async function ssCloudHash(data){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(ssCanonical(JSON.parse(data)))));return Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');}
+async function ssCloudReadBase(){const d=await idb();return new Promise((ok,no)=>{const t=d.transaction('workspace','readonly'),r=t.objectStore('workspace').get('cloud-base');r.onsuccess=()=>ok(r.result||null);r.onerror=()=>no(r.error);});}
+async function ssCloudWriteBase(meta){const d=await idb();await new Promise((ok,no)=>{const t=d.transaction('workspace','readwrite');t.objectStore('workspace').put(meta,'cloud-base');t.oncomplete=ok;t.onabort=()=>no(t.error||Error('Sync metadata save failed'));t.onerror=()=>no(t.error);});ssCloudBase=meta;ssCloudRev=meta.revision;}
 async function ssCloudRequest(method='GET',body,report=''){
- const r=await fetch('/api/sync'+(report?'?report='+encodeURIComponent(report):''),{method,cache:'no-store',headers:{'Authorization':'Bearer '+ssCloudKey,'Content-Type':'application/json'},...(body?{body}:{}),signal:AbortSignal.timeout(20000)});
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+ try{const r=await fetch('/api/sync'+(report?'?report='+encodeURIComponent(report):''),{method,cache:'no-store',headers:{'Authorization':'Bearer '+ssCloudKey,'Content-Type':'application/json'},...(body?{body}:{}),signal:controller.signal});
  let j;try{j=await r.json();}catch(e){throw Error('Backend unavailable; check database deployment.');}
- if(!r.ok){const e=new Error(j.error||'Sync failed');e.status=r.status;throw e;}return j;
+ if(!r.ok){const e=new Error(j.error||'Sync failed');e.status=r.status;throw e;}return j;}finally{clearTimeout(timer);}
 }
-function ssScheduleCloud(){
- if(!ssCloudKey||ssCloudBlocked)return;ssCloudNeedsSync=true;
- if(!navigator.onLine){ssCloudStatus('Offline · sync pending');return;}
- clearTimeout(ssCloudTimer);ssCloudTimer=setTimeout(ssCloudPush,1200);
+function ssScheduleCloud(){if(!ssCloudKey||ssCloudBlocked)return;ssCloudNeedsSync=true;if(!navigator.onLine){ssCloudStatus('Offline · sync pending');return;}clearTimeout(ssCloudTimer);ssCloudTimer=setTimeout(ssCloudPush,1200);}
+function ssCloudConflict(){ssCloudBlocked=true;ssCloudStatus('Conflict · local saved');ssCloudMsg('Both devices have changed since the last sync. Export your local backup and reconcile before joining again.');toast('Sync conflict: local records preserved. Open Shared workspace.','err');}
+function ssCanPull(){return !ssBusy&&!E.cart.length&&$('#overlay')?.hidden!==false&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName);}
+async function ssCloudApply(remote,expected,epoch,force=false){
+ if(!remote.snapshot||!Array.isArray(remote.receipts)||!Number.isSafeInteger(remote.revision))throw Error('Invalid server workspace.');
+ if(!force&&!ssCanPull())return false;await ssQueue;
+ if(epoch!==ssCloudEpoch||ssBusy||E.cart.length||ssCloudData()!==expected||(!force&&!ssCanPull()))return false;
+ ssBusy=true;const app=$('#app'),overlay=$('#overlay');if(app)app.inert=true;if(overlay)overlay.inert=true;
+ const old=ssRaw(),oldReceipts=E.sales;
+ try{
+  ssRestore(JSON.stringify(remote.snapshot));E.sales=remote.receipts;ssEnsureCatalogue();
+  const normalized=ssRaw(),data=ssCloudData(),meta={revision:remote.revision,hash:await ssCloudHash(data)};
+  await ssLocalWrite(normalized,null,remote.receipts,meta);
+  ssLastSaved=ssQueued=normalized;ssCloudBase=meta;ssCloudRev=meta.revision;ssCloudLast=data;ssCloudNeedsSync=false;E.cart=[];E.q='';
+  if(S.product&&!DB.inventory.some(i=>i.id===S.product))S.product=null;
+  if(S.rpId&&!DB.inventory.some(i=>i.id===S.rpId))S.rpId=null;
+ }catch(e){ssRestore(old);E.sales=oldReceipts;throw e;}
+ finally{ssBusy=false;if(app)app.inert=false;if(overlay)overlay.inert=false;}
+ ssCloudStatus('Shared workspace synced');if(force)closeModal();renderNav();if(S.page==='product'&&!S.product)go('inventory');else render();return true;
 }
+function ssCloudError(e){if(e.status===409)ssCloudConflict();else if(e.status===401){ssCloudKey='';try{sessionStorage.removeItem('ss_cloud_session');}catch(x){}ssCloudStatus('Access key rejected');}else if(e.status===503)ssCloudStatus('Database not configured');else ssCloudStatus('Cloud unavailable · local saved');ssCloudMsg(e.message);}
 async function ssCloudPush(){
  if(!ssReady||!ssCloudKey||ssCloudBlocked||ssCloudSending||ssBusy)return;
- await ssQueue;if(ssBusy||ssCloudSending)return;
- if(!navigator.onLine){ssCloudStatus('Offline · sync pending');return;}
- const data=ssCloudData();
- if(ssRaw()!==ssLastSaved){ssCloudStatus('Local save pending');return;}
- if(data===ssCloudLast){ssCloudNeedsSync=false;ssCloudStatus('SQL synced');return;}
- ssCloudSending=true;ssCloudStatus('Syncing SQL…');
+ if(!navigator.onLine){ssCloudStatus('Offline · local records');return;}
+ ssCloudSending=true;const epoch=ssCloudEpoch;
  try{
-  const result=await ssCloudRequest('POST',JSON.stringify({...JSON.parse(data),revision:ssCloudRev}));
-  ssSetRev(result.revision);ssCloudLast=data;ssCloudNeedsSync=ssCloudData()!==data;
-  ssCloudStatus(ssCloudNeedsSync?'Local changes pending':'SQL synced');
+  await ssQueue;if(ssBusy||epoch!==ssCloudEpoch)return;
+  const data=ssCloudData(),hash=await ssCloudHash(data);
+  if(ssRaw()!==ssLastSaved){ssCloudStatus('Local save pending');return;}
+  if(epoch!==ssCloudEpoch||ssBusy||data!==ssCloudData())return;
+  if(!ssCloudBase||hash!==ssCloudBase.hash){
+   ssCloudStatus('Uploading local changes…');
+   const result=await ssCloudRequest('POST',JSON.stringify({...JSON.parse(data),revision:ssCloudRev}));
+   if(epoch!==ssCloudEpoch)return;
+   await ssCloudWriteBase({revision:result.revision,hash});ssCloudLast=data;ssCloudNeedsSync=ssCloudData()!==data;ssCloudStatus(ssCloudNeedsSync?'Local changes pending':'Shared workspace synced');
+  }else{
+   const rev=await ssCloudRequest('GET',null,'revision');if(epoch!==ssCloudEpoch)return;
+   if(rev.revision!==ssCloudRev){
+    if(!ssCanPull()||ssCloudData()!==data){ssCloudStatus('Remote update waiting');return;}
+    const remote=await ssCloudRequest();if(epoch!==ssCloudEpoch)return;
+    if(!await ssCloudApply(remote,data,epoch))ssCloudStatus('Remote update waiting');
+   }else{ssCloudLast=data;ssCloudNeedsSync=false;ssCloudStatus('Shared workspace synced');}
+  }
  }catch(e){
-  if(e.status===409){ssCloudBlocked=true;ssCloudStatus('SQL conflict · local saved');toast('Cloud conflict. Export your local backup before reconciling.','err');}
-  else if(e.status===401){ssCloudKey='';ssCloudStatus('SQL key rejected');}
-  else ssCloudStatus('SQL unavailable · local saved');
- }finally{ssCloudSending=false;if(ssCloudNeedsSync&&ssCloudLast===data)ssScheduleCloud();}
+  if(epoch===ssCloudEpoch){
+   if(e.status===409){try{const remote=await ssCloudRequest(),local=ssCloudData(),remoteData=JSON.stringify({snapshot:remote.snapshot,receipts:[...remote.receipts].sort((a,b)=>String(a.id).localeCompare(String(b.id)))}),hash=await ssCloudHash(local);if(epoch===ssCloudEpoch&&hash===await ssCloudHash(remoteData)&&local===ssCloudData()){await ssCloudWriteBase({revision:remote.revision,hash});ssCloudLast=local;ssCloudNeedsSync=false;ssCloudStatus('Shared workspace synced');return;}}catch(x){}}
+   ssCloudError(e);
+  }
+ }finally{ssCloudSending=false;}
 }
 function ssBackup(){
  const blob=new Blob([ssCloudData()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
  a.href=url;a.download='smartstock-device-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function ssCloudModal(){
- modal({title:'SQL database',sub:'Private server-side storage for this device workspace',body:'<p class="muted">Current status: <b id="ssCloudStatus">'+esc(ssCloudText)+'</b></p><label class="field"><span>Store access key (configured on Vercel)</span><input type="password" id="ssCloudInput" autocomplete="off" placeholder="Enter store access key"></label><p class="tiny muted">The key remains in memory for this tab. One active till is recommended. Existing demo stock and forecast data remain separate from SQL receipt totals. Do not use live customer data on a shared browser.</p><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssCloudConnect()">Connect and sync</button><button class="btn" onclick="ssCloudRestore()">Restore cloud workspace</button><button class="btn" onclick="ssBackup()">Export local backup</button><button class="btn" onclick="ssCloudDisconnect()">Disconnect</button></div><div id="ssCloudMessage" class="muted tiny" style="margin-top:12px"></div>'});
+ modal({title:'Shared workspace · desktop + mobile',sub:'Use the same private store access key on both devices',body:'<p>Status: <b id="ssCloudStatus">'+esc(ssCloudText)+'</b></p><label class="field"><span>Store access key (configured on Vercel)</span><input type="password" id="ssCloudInput" autocomplete="off" placeholder="Enter private key"></label><p class="tiny muted">Connect the main till first, then join from the second device. Online changes sync automatically and a clean device checks for updates every 15 seconds. Offline records stay local. One active billing till is recommended; concurrent changes need reconciliation. The key stays in session storage; re-enter when the session ends.</p><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssCloudConnect()">Connect / sync now</button><button class="btn" onclick="ssCloudRestore()">Join existing workspace</button><button class="btn" onclick="ssBackup()">Export local backup</button><button class="btn" onclick="ssCloudDisconnect()">Disconnect</button></div><div id="ssCloudMessage" class="muted tiny" style="margin-top:12px"></div>'});
 }
 function ssCloudMsg(t){const el=$('#ssCloudMessage');if(el)el.textContent=t;}
-function ssCloudDisconnect(){ssCloudKey='';ssCloudBlocked=true;clearTimeout(ssCloudTimer);ssCloudStatus('Local only');ssCloudMsg('Disconnected. Your local data is retained.');}
-async function ssCloudConnect(){
- if(!ssReady||ssCloudSending)return;
- const k=$('#ssCloudInput')?.value.trim()||ssCloudKey;if(!k){ssCloudMsg('Enter the store access key.');return;}
- ssCloudKey=k;ssCloudBlocked=true;ssCloudStatus('Connecting…');
+function ssCloudDisconnect(){ssCloudEpoch++;ssCloudKey='';ssCloudBlocked=true;clearTimeout(ssCloudTimer);try{sessionStorage.removeItem('ss_cloud_session');}catch(e){}ssCloudStatus('Local only');ssCloudMsg('Disconnected. Local records retained.');}
+function ssRememberSession(){try{sessionStorage.setItem('ss_cloud_session',ssCloudKey);}catch(e){}}
+async function ssCloudConnect(auto=false){
+ if(!ssReady||ssCloudSending||ssBusy)return;
+ const k=(auto?ssCloudKey:$('#ssCloudInput')?.value.trim()||ssCloudKey);if(!k){ssCloudMsg('Enter the store access key.');return;}
+ ssCloudKey=k;ssCloudBlocked=true;ssCloudSending=true;const epoch=++ssCloudEpoch;ssCloudStatus('Connecting…');
  try{
-  const remote=await ssCloudRequest();
-  if(remote.revision===0){if(!confirm('Initialize SQL using this device’s current catalogue, inventory and completed receipts? Demo inventory will be included.')){ssCloudDisconnect();return;}ssSetRev(0);}
-  else if(ssGetRev()===null){ssCloudStatus('Cloud workspace exists');ssCloudMsg('This device has no SQL revision. Restore the cloud workspace only after exporting your local backup.');return;}
-  else ssCloudRev=ssGetRev();
-  ssCloudBlocked=false;ssCloudLast='';ssCloudNeedsSync=true;await ssCloudPush();ssCloudMsg(ssCloudText);
- }catch(e){ssCloudStatus('SQL not connected');ssCloudMsg(e.message);ssCloudKey='';}
+  const remote=await ssCloudRequest('GET',null,'revision');if(epoch!==ssCloudEpoch)return;
+  ssCloudBase=await ssCloudReadBase();
+  if(remote.revision===0){
+   if(auto||!confirm('Initialize the shared workspace with this device’s saved records?')){ssCloudStatus('Cloud empty · initialize on main till');return;}
+   ssCloudRev=0;ssCloudBase=null;
+  }else if(!ssCloudBase){ssCloudStatus('Existing workspace · join required');ssCloudMsg('Select Join existing workspace on this device. Back up local records first.');return;}
+  else ssCloudRev=ssCloudBase.revision;
+  ssRememberSession();ssCloudBlocked=false;
+ }catch(e){ssCloudError(e);return;}finally{ssCloudSending=false;}
+ if(epoch===ssCloudEpoch&&!ssCloudBlocked){await ssCloudPush();ssCloudMsg(ssCloudText);}
 }
 async function ssCloudRestore(){
  if(!ssReady||ssCloudSending||ssBusy)return;
+ if(E.cart.length){ssCloudMsg('Finish or clear the open cart before joining.');return;}
  const k=$('#ssCloudInput')?.value.trim()||ssCloudKey;if(!k){ssCloudMsg('Enter the store access key.');return;}
- ssCloudKey=k;ssCloudBlocked=true;ssCloudStatus('Checking cloud…');
+ ssCloudKey=k;ssCloudBlocked=true;ssCloudSending=true;const epoch=++ssCloudEpoch;ssCloudStatus('Checking shared workspace…');
  try{
-  const remote=await ssCloudRequest();
-  if(!remote.snapshot){ssCloudMsg('Cloud is empty. Use Connect and sync.');return;}
-  if(!confirm('Replace this device’s inventory and receipts with the SQL version? Export your local backup first. Unsynced data may be lost.'))return;
-  ssBackup();ssBusy=true;
-  const raw=JSON.stringify(remote.snapshot);await ssQueue;await ssLocalWrite(raw,null,remote.receipts);
-  ssRestore(raw);E.sales=remote.receipts;ssEnsureCatalogue();E.cart=[];E.q='';ssLastSaved=ssQueued=raw;ssSetRev(remote.revision);ssCloudLast=ssCloudData();ssCloudBlocked=false;ssCloudNeedsSync=false;
-  ssCloudStatus('SQL synced');closeModal();renderNav();go('today');toast('Cloud workspace restored');
- }catch(e){ssCloudStatus('Restore failed · check backup');ssCloudMsg(e.message);}finally{ssBusy=false;}
+  await ssQueue;const expected=ssCloudData(),remote=await ssCloudRequest();if(epoch!==ssCloudEpoch)return;
+  if(!remote.snapshot){ssCloudMsg('Cloud is empty. Connect on your main till first.');return;}
+  const hasData=DB.inventory.length||E.sales.length;
+  if(!confirm(hasData?'Replace this device’s local records with shared records? Back up first. Unsynced local changes will not be merged.':'Join the shared workspace on this device?'))return;
+  if(hasData)ssBackup();
+  if(!await ssCloudApply(remote,expected,epoch,true)){ssCloudMsg('Local data changed during join. Review and retry.');return;}
+  ssRememberSession();ssCloudBlocked=false;toast('Shared workspace joined');
+ }catch(e){ssCloudError(e);}finally{ssCloudSending=false;}
 }
+
 async function ssDailyReport(){
  const local={};const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'});
  for(const s of E.sales){const parts=fmt.formatToParts(new Date(s.ts));const date=['year','month','day'].map(p=>parts.find(x=>x.type===p).value).join('-'),key=date+'|'+s.store;const row=local[key]||(local[key]={sale_date:date,store_id:s.store,transactions:0,revenue_pence:0,voids:0});if(s.voided)row.voids++;else{row.transactions++;row.revenue_pence+=Math.round(s.total*100);}}
@@ -4386,11 +4425,12 @@ async function ssDailyReport(){
  rows.sort((a,b)=>b.sale_date.localeCompare(a.sale_date)||a.store_id.localeCompare(b.store_id));
  modal({wide:true,title:'Daily sales report',sub:source+' · UK trading dates · excludes voided sales',body:'<div class="tw"><table><thead><tr><th>Date</th><th>Store</th><th>Sales</th><th>Revenue</th><th>Voids</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.sale_date)+'</td><td>'+esc(storeOf(r.store_id)?.name||r.store_id)+'</td><td>'+r.transactions+'</td><td>'+money(Number(r.revenue_pence)/100)+'</td><td>'+r.voids+'</td></tr>').join('')+'</tbody></table></div>'+(rows.length?'':'<p>No completed receipts yet.</p>')});
 }
-window.addEventListener('online',()=>{if(ssCloudKey&&!ssCloudBlocked)ssScheduleCloud()});
+window.addEventListener('online',()=>{if(ssCloudKey&&!ssCloudBlocked)ssScheduleCloud();else if(ssCloudKey&&ssCloudText==='Offline · reconnect when online')ssCloudConnect(true);});
 window.addEventListener('offline',()=>{if(ssCloudKey)ssCloudStatus('Offline · local records')});
-setInterval(()=>{if(ssCloudKey&&!ssCloudBlocked&&(ssCloudNeedsSync||ssCloudLast!==ssCloudData()))ssCloudPush()},30000);
+setInterval(()=>{if(ssCloudKey&&!ssCloudBlocked&&document.visibilityState==='visible')ssCloudPush()},15000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&ssCloudKey&&!ssCloudBlocked)ssCloudPush();});
 
-eInit();
+eInit().then(()=>{try{ssCloudKey=sessionStorage.getItem('ss_cloud_session')||'';}catch(e){}if(ssCloudKey&&navigator.onLine)ssCloudConnect(true);else if(ssCloudKey){ssCloudBlocked=true;ssCloudStatus('Offline · reconnect when online');}});
 </script>
 <script>
 
