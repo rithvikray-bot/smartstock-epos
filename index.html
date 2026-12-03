@@ -912,7 +912,7 @@ function ssHistoryStart(store,sku){
  const key=store+'|'+sku;DB.actualHistory=DB.actualHistory||{};
  if(!DB.actualHistory[key]){
   const days=E.sales.filter(r=>r.store===store&&r.lines.some(l=>l.sku===sku)).map(r=>ssUKDay(r.ts)).sort();
-  DB.actualHistory[key]={start:days[0]||ssUKDay(),days:{}};
+  DB.actualHistory[key]={start:days[0]||ssUKDay(),posStart:days[0]||ssUKDay(),days:{}};
  }
  return DB.actualHistory[key];
 }
@@ -923,13 +923,15 @@ function ssReceiptDays(store,sku){
 function ssHistoryInfo(store,sku){
  const key=store+'|'+sku,record=DB.actualHistory?.[key];
  if(!record){const values=DB.sales[key]||[];return {real:false,values,completed:values,anchor:TODAY,dates:values.map((_,i)=>addDays(TODAY,i-values.length+1)),source:'Synthetic demo history'};}
- const today=ssUKDay(),receiptDays=ssReceiptDays(store,sku),values=[],dates=[];
+ const today=ssUKDay(),receiptDays=ssReceiptDays(store,sku),values=[],dates=[],known=[];
+ const posStart=record.posStart||Object.keys(receiptDays).sort()[0]||today;
  for(let i=0;i<=90;i++){
   const day=ssDateShift(today,-i),hasReceipt=Object.hasOwn(receiptDays,day),hasImport=Object.hasOwn(record.days,day);
   if(!hasReceipt&&!hasImport&&day<record.start)break;
-  values.unshift(hasReceipt?receiptDays[day]:hasImport?record.days[day]:0);dates.unshift(ssDateLabel(day));
+  values.unshift(hasReceipt?receiptDays[day]:hasImport?record.days[day]:0);dates.unshift(ssDateLabel(day));known.unshift(hasReceipt||hasImport||day>=posStart);
  }
- return {real:true,values:values.slice(-90),completed:values.slice(0,-1).slice(-90),anchor:ssDateLabel(today),dates:dates.slice(-90),source:'Recorded sales + imported daily totals'};
+ const completed=[];for(let i=values.length-2;i>=0&&known[i]&&completed.length<90;i--)completed.unshift(values[i]);
+ return {real:true,values:values.slice(-90),completed,anchor:ssDateLabel(today),dates:dates.slice(-90),source:'Recorded sales + imported daily totals (forecast uses consecutive known days)'};
 }
 const salesOf=(store,sku)=>ssHistoryInfo(store,sku).values;
 function ssForecastHistory(store,sku){return ssHistoryInfo(store,sku).completed;}
@@ -3132,7 +3134,7 @@ function ssValidateCsv(text,kind){
 function ssApplyCsv(rows,kind){
  let changed=0;
  for(const r of rows){
-  if(kind==='sales'){const rec=ssHistoryStart(r.store,r.sku);rec.days[r.day]=r.qty;if(r.day<rec.start)rec.start=r.day;changed++;continue;}
+  if(kind==='sales'){const rec=ssHistoryStart(r.store,r.sku);if(!rec.posStart)rec.posStart=Object.keys(ssReceiptDays(r.store,r.sku)).sort()[0]||ssUKDay();rec.days[r.day]=r.qty;if(r.day<rec.start)rec.start=r.day;changed++;continue;}
   let p=cat(r.sku);
   if(!p){p={sku:r.sku,name:r.name,cat:r.category,cost:r.cost,price:r.price,pack:r.pack,shelf:180,sup:r.sup,base:0,dow:DOW_FLAT,cover:10};CATALOGUE.push(p);}
   if(r.barcode)p.barcode=r.barcode;
@@ -3157,7 +3159,177 @@ async function ssLoadCsv(input){
  if(file.size>2500000)return toast('CSV exceeds 2.5 MB. Split it into smaller files.','err');
  try{const content=await file.text();const target=$('#csvIn');if(target)target.value=content;}catch(e){toast('Could not read CSV file.','err');}
 }
+
+/* Universal sales import: map arbitrary CSV headers; validate before writing. */
+let ssSalesFile=null,ssSalesPlan=null;
+const SS_SALES_FIELDS=[
+ ['date','Sale date / timestamp', ['date','sales date','sale date','transaction date','transaction time','datetime','date time','timestamp','business date','trading date','sold at','created at','order date','invoice date','receipt date','time']],
+ ['sku','SKU / item code',['sku','sku id','product id','product code','item code','item id','stock code','plu','plu code','article number','article id','product sku','variant sku','item sku']],
+ ['barcode','Barcode / EAN / UPC',['barcode','bar code','barcode number','ean','ean13','ean 13','upc','gtin','scan code','product barcode']],
+ ['name','Product name',['name','product','product name','item','item name','item description','description','article','product description','variant name']],
+ ['qty','Units sold / quantity',['quantity sold','units sold','net quantity','net units','net units sold','quantity','qty','units','sold','sales qty','sales quantity','items sold','item quantity','qty sold','qty net','sales units','quantity purchased']],
+ ['store','Store / location',['store id','store','store name','location','location id','location name','branch','branch id','outlet','shop','site']],
+ ['status','Transaction status (optional)',['status','transaction status','sale status','order status','line status','type','transaction type','line type','sale type']]
+];
+function ssHeaderKey(s){return String(s||'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
+function ssUniversalTable(input,separator='auto'){
+ const source=String(input||'').replace(/^\uFEFF/,'');
+ if(source.length>5000000)throw Error('File exceeds 5 MB. Export in smaller date ranges.');
+ if(!source.trim())throw Error('Choose a file or paste its contents.');
+ const separators=[',',';','\t','|'];
+ if(separator==='auto'){
+  let counts=[0,0,0,0],quote=false;
+  for(let i=0;i<source.length;i++){const c=source[i];if(c==='"'){if(quote&&source[i+1]==='"'){i++;continue;}quote=!quote;}else if(!quote){if(c==='\r'||c==='\n')break;const j=separators.indexOf(c);if(j>=0)counts[j]++;}}
+  separator=separators[counts.indexOf(Math.max(...counts))];
+ }
+ const rows=[];let cells=[],field='',quoted=false,closed=false;
+ function cell(){cells.push(field.trim());field='';closed=false;}
+ function end(){cell();if(cells.some(x=>x!==''))rows.push(cells);cells=[];if(rows.length>50001)throw Error('Limit each file to 50,000 sales rows.');}
+ for(let i=0;i<source.length;i++){
+  const c=source[i];if(quoted){if(c==='"'){if(source[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;continue;}
+  if(c===separator){cell();continue;}if(c==='\r'||c==='\n'){if(c==='\r'&&source[i+1]==='\n')i++;end();continue;}
+  if(c==='"'){if(field.trim()||closed)throw Error('Unexpected quote near row '+(rows.length+1)+'.');field='';quoted=true;continue;}
+  if(closed){if(c===' '||c==='\t')continue;throw Error('Unexpected text after quoted value near row '+(rows.length+1)+'.');}
+  field+=c;
+ }
+ if(quoted)throw Error('Unclosed quoted field.');if(field||cells.length||closed)end();
+ if(rows.length<2)throw Error('Include a header and at least one sales row.');
+ const header=rows.shift();if(header.length<3||header.length>150)throw Error('Expected 3–150 columns. Check the delimiter and export header.');
+ for(let i=0;i<rows.length;i++)if(rows[i].length!==header.length)throw Error('Row '+(i+2)+' has '+rows[i].length+' columns; header has '+header.length+'. Remove report totals or extra heading lines.');
+ const mapping={};for(const [k,label,aliases] of SS_SALES_FIELDS){const found=aliases.map(a=>header.findIndex(v=>ssHeaderKey(v)===ssHeaderKey(a))).find(i=>i>=0);mapping[k]=found===undefined?-1:found;}
+ return {header,rows,mapping,separator};
+}
+function ssSalesDate(raw,style){
+ const s=String(raw||'').trim();let day='';
+ // ISO dates, local date-times, explicit offsets converted to UK trading date.
+ let m=s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](.*))?$/);
+ if(m){day=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');if(!ssValidDate(day))throw Error('Invalid calendar date: '+s);if(m[4]&&/(?:Z|[+-]\d{2}:?\d{2})$/i.test(m[4])){const ts=Date.parse(s);if(!Number.isFinite(ts))throw Error('Invalid timestamp: '+s);day=ssUKDay(ts);}}
+ else if((m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2}|\d{4})(?:[ T].*)?$/))){
+  const year=m[3].length===2?'20'+m[3]:m[3],month=style==='mdy'?m[1]:m[2],date=style==='mdy'?m[2]:m[1];day=year+'-'+month.padStart(2,'0')+'-'+date.padStart(2,'0');
+ }else if((m=s.match(/^(\d{1,2})[\s-]+([A-Za-z]{3,9})[\s-]+(\d{4})(?:[ T].*)?$/))){
+  const months=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'],mo=months.indexOf(m[2].slice(0,3).toLowerCase())+1;day=m[3]+'-'+String(mo).padStart(2,'0')+'-'+m[1].padStart(2,'0');
+ }else if(style==='excel'&&/^\d{5}(?:\.\d+)?$/.test(s)){day=new Date(Date.UTC(1899,11,30)+Math.floor(Number(s))*86400000).toISOString().slice(0,10);}
+ if(!ssValidDate(day))throw Error('Unrecognised or invalid date: '+s+'. Check date format.');
+ const today=ssUKDay();if(day>=today)throw Error('Use completed trading dates before today: '+day);
+ if(day<ssDateShift(today,-366))throw Error('Date outside last 366 days: '+day);return day;
+}
+function ssSalesQty(raw,decimal){
+ let s=String(raw||'').trim().replace(/\u00a0/g,' ');
+ if(/^\(.*\)$/.test(s))s='-'+s.slice(1,-1);
+ if(decimal==='comma'){
+  if(/^-?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(s))s=s.replace(/\./g,'');
+  s=s.replace(',','.');
+ }else if(/^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s))s=s.replace(/,/g,'');
+ if(/^-?\d{1,3}(?: \d{3})+(?:\.\d+)?$/.test(s))s=s.replace(/ /g,'');
+ if(!/^-?\d+(?:\.0+)?$/.test(s))throw Error('Quantity must be whole units: '+raw);
+ const qty=Number(s);if(!Number.isSafeInteger(qty)||Math.abs(qty)>10000000)throw Error('Quantity outside supported range.');return qty;
+}
+function ssSalesProductKey(v){return String(v||'').normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');}
+function ssUniversalSalesPlan(file,options,manual={}){
+ const m=options.mapping,has=k=>Number.isInteger(m[k])&&m[k]>=0&&m[k]<file.header.length;
+ if(!has('date')||!has('qty')||!['sku','barcode','name'].some(has))throw Error('Map sale date, quantity and at least one product identifier.');
+ const used=Object.values(m).filter(i=>i>=0);if(new Set(used).size!==used.length)throw Error('Do not map the same column to multiple fields.');
+ const indexed=new Map();for(const p of DB.inventory){if(!indexed.has(p.store))indexed.set(p.store,[]);indexed.get(p.store).push(p);}
+ const receiptKeys=new Set();for(const r of E.sales)for(const l of r.lines)receiptKeys.add(r.store+'|'+l.sku+'|'+ssUKDay(r.ts));
+ const groups=new Map(),errors=[],unmatched=new Map();let skipped=0,returns=0,matched=0;
+ const value=(row,k)=>has(k)?String(row[m[k]]||'').trim():'';
+ for(let i=0;i<file.rows.length;i++){
+  const row=file.rows[i];try{
+   const status=ssHeaderKey(value(row,'status'));
+   if(['void','voided','cancelled','canceled','failed','deleted','suspended','pending','unpaid','draft','abandoned','refunded'].includes(status)){skipped++;continue;}
+   const storeText=value(row,'store');let store=options.store;
+   if(options.store==='mapped'){if(!storeText)throw Error('Missing location. Select a destination store for this export.');const found=STORES.filter(s=>ssSalesProductKey(s.id)===ssSalesProductKey(storeText)||ssSalesProductKey(s.name)===ssSalesProductKey(storeText));if(found.length!==1)throw Error('Unrecognised location '+storeText+'. Choose a destination store or import each location separately.');store=found[0].id;}
+   if(!storeOf(store))throw Error('Select a destination store.');
+   const day=ssSalesDate(value(row,'date'),options.dateStyle);let qty=ssSalesQty(value(row,'qty'),options.decimal);
+   if(['return','refund','returned','credit','credit note','return sale'].includes(status)&&qty>0)qty=-qty;
+   if(qty<0)returns++;
+   const sku=value(row,'sku'),barcode=value(row,'barcode'),name=value(row,'name');
+   if(!sku&&!barcode&&!name)throw Error('Missing product identifier.');
+   const matchKey=JSON.stringify([store,sku,barcode,name]),products=indexed.get(store)||[];
+   const byCode=code=>code?products.filter(p=>ssSalesProductKey(p.sku)===ssSalesProductKey(code)||String(p.barcode||cat(p.sku)?.barcode||'')===code):[];
+   const exactBarcode=barcode?products.filter(p=>String(p.barcode||cat(p.sku)?.barcode||'')===barcode):[],exactSku=byCode(sku);
+   let candidates=exactBarcode.length?exactBarcode:exactSku.length?exactSku:name?products.filter(p=>ssSalesProductKey(p.name)===ssSalesProductKey(name)):[];
+   if(exactBarcode.length&&exactSku.length&&!exactSku.some(p=>exactBarcode.includes(p)))candidates=[];
+   if(Object.hasOwn(manual,matchKey))candidates=products.filter(p=>p.sku===manual[matchKey]);
+   if(candidates.length!==1){if(!unmatched.has(matchKey))unmatched.set(matchKey,{key:matchKey,store,sku,barcode,name,count:0});unmatched.get(matchKey).count++;continue;}
+   const p=candidates[0],key=store+'|'+p.sku+'|'+day;
+   if(receiptKeys.has(key))throw Error('Local POS receipts already exist for '+p.name+' on '+day+'. Exclude overlapping dates.');
+   if(groups.has(key)&&options.mode==='daily')throw Error('Multiple rows for '+p.name+' on '+day+'. Choose transaction-line mode if these are individual sales.');
+   const rec=groups.get(key)||{sku:p.sku,store,key:store+'|'+p.sku,day,qty:0,name:p.name};rec.qty+=qty;if(Math.abs(rec.qty)>10000000)throw Error('Daily quantity exceeds limit.');groups.set(key,rec);matched++;
+  }catch(e){if(errors.length<20)errors.push('Row '+(i+2)+': '+e.message);}
+ }
+ if(errors.length)throw Error(errors.join('\n'));
+ if(unmatched.size)return {unmatched:[...unmatched.values()],matched,skipped,returns,rows:[]};
+ const rows=[...groups.values()];for(const r of rows)if(r.qty<0)throw Error('Net units are negative for '+r.name+' on '+r.day+'. Review returns or use a net-sales export.');
+ if(!rows.length)throw Error('No valid completed sales rows found.');
+ if(options.fill){
+  const ranges=new Map();for(const r of rows){const t=ranges.get(r.key)||{...r,min:r.day,max:r.day};if(r.day<t.min)t.min=r.day;if(r.day>t.max)t.max=r.day;ranges.set(r.key,t);}
+  for(const t of ranges.values())for(let d=t.min;d<=t.max;d=ssDateShift(d,1)){const k=t.key+'|'+d;if(!groups.has(k)&&!receiptKeys.has(k)){const entry={sku:t.sku,store:t.store,key:t.key,day:d,qty:0,name:t.name,filled:true};rows.push(entry);if(rows.length>50000)throw Error('Expanded dates exceed 50,000 rows; use smaller exports or disable zero-day filling.');}}
+ }
+ const days=rows.map(r=>r.day).sort(),overwritten=rows.filter(r=>Object.hasOwn(DB.actualHistory?.[r.key]?.days||{},r.day)).length;
+ return {rows,unmatched:[],matched,skipped,returns,overwritten,products:new Set(rows.map(r=>r.key)).size,min:days[0],max:days.at(-1),units:sum(rows.map(r=>r.qty)),filled:rows.filter(r=>r.filled).length};
+}
+function ssSalesImportModal(){
+ ssImportKind='sales';ssSalesFile=null;ssSalesPlan=null;
+ modal({wide:true,title:'Import sales history',sub:'Works with flexible CSV and text exports from your till.',body:
+ '<div class="row" style="flex-wrap:wrap"><button class="btn" onclick="importModal(\'products\')">Product inventory</button><button class="btn primary" onclick="ssSalesImportModal()">Sales history</button><button class="btn" onclick="ssDownloadCsv(ssCsvTemplate(\'sales\'),\'smartstock-sales-template.csv\')">Download sample CSV</button></div>'+
+ '<p class="muted">Export item-level sales from your old EPOS. CSV, semicolon, tab and pipe-separated text are accepted. Excel files can be saved as CSV. Import inventory first. No live stock or receipt totals will change.</p>'+
+ '<label class="field"><span>Sales file</span><input id="ssSalesUpload" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain,text/tab-separated-values" onchange="ssLoadSalesFile(this)"></label>'+
+ '<label class="field"><span>Or paste export</span><textarea id="ssSalesText" rows="5" oninput="ssInvalidateSales()"></textarea></label>'+
+ '<label class="field"><span>Delimiter</span><select id="ssSalesDelimiter" onchange="ssInvalidateSales()"><option value="auto">Auto-detect</option><option value=",">Comma</option><option value=";">Semicolon</option><option value="tab">Tab</option><option value="|">Pipe</option></select></label>'+
+ '<button class="btn primary" onclick="ssPrepareSales()">Read file & map columns</button><div id="ssSalesMap"></div><pre id="ssSalesResult" style="white-space:pre-wrap;font:inherit;color:var(--rose)"></pre><div id="ssSalesReview"></div>',
+ foot:'<button class="btn" data-act="close-modal">Close</button>'});
+}
+function ssInvalidateSales(){ssSalesFile=null;ssSalesPlan=null;for(const id of ['ssSalesMap','ssSalesResult','ssSalesReview']){const el=$('#'+id);if(el)el.innerHTML='';}}
+async function ssLoadSalesFile(input){
+ const file=input.files?.[0];if(!file)return;if(file.size>5000000)return toast('File exceeds 5 MB. Split into smaller date ranges.','err');
+ try{const data=await file.arrayBuffer(),bytes=new Uint8Array(data);let encoding=bytes[0]===255&&bytes[1]===254?'utf-16le':bytes[0]===254&&bytes[1]===255?'utf-16be':'utf-8';const target=$('#ssSalesText');if(!target)return;let content=new TextDecoder(encoding).decode(data);if(encoding==='utf-8'&&content.includes('\ufffd'))content=new TextDecoder('windows-1252').decode(data);target.value=content;ssPrepareSales();}catch(e){toast('Cannot read the file. Export it as CSV or TSV.','err');}
+}
+function ssPrepareSales(){
+ ssInvalidateSales();const err=$('#ssSalesResult');
+ try{
+  const delimiter=$('#ssSalesDelimiter').value;ssSalesFile=ssUniversalTable($('#ssSalesText').value,delimiter==='tab'?'\t':delimiter);const f=ssSalesFile;
+  const option=(i,label,selected)=>'<option value="'+i+'" '+(selected?'selected':'')+'>'+esc(label)+'</option>';
+  const selectors=SS_SALES_FIELDS.map(([key,label])=>'<label class="field"><span>'+label+'</span><select id="ssMap_'+key+'" onchange="ssClearSalesReview()">'+option(-1,'Not mapped',f.mapping[key]===-1)+f.header.map((v,i)=>option(i,(i+1)+'. '+v,f.mapping[key]===i)).join('')+'</select></label>').join('');
+  const storeOptions=STORES.map(s=>option(s.id,s.name,S.store===s.id)).join('');
+  $('#ssSalesMap').innerHTML='<hr><h3>Map your export · '+f.rows.length+' rows</h3><p class="tiny muted">Check detected fields. At least date, quantity and one product identifier are required.</p><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">'+selectors+
+   '<label class="field"><span>Date format</span><select id="ssSalesDateStyle" onchange="ssClearSalesReview()"><option value="dmy">UK / international: DD/MM/YYYY</option><option value="mdy">US: MM/DD/YYYY</option><option value="excel">Excel serial date (1900 system)</option></select></label>'+
+   '<label class="field"><span>Quantity number format</span><select id="ssSalesDecimal" onchange="ssClearSalesReview()"><option value="dot">1,000.00</option><option value="comma">1.000,00</option></select></label>'+
+   '<label class="field"><span>Destination</span><select id="ssSalesStore" onchange="ssClearSalesReview()">'+option('mapped','Match store column to existing stores',false)+storeOptions+'</select></label>'+
+   '<label class="field"><span>Export type</span><select id="ssSalesMode" onchange="ssClearSalesReview()"><option value="daily">Daily product totals</option><option value="lines">Complete transaction-line export (sum rows by day)</option></select></label></div>'+
+   '<label style="display:flex;gap:8px;align-items:flex-start;margin:12px 0"><input type="checkbox" id="ssSalesFill" onchange="ssClearSalesReview()" style="min-height:0;width:auto"> <span>My export covers all trading days. Fill missing dates between each product’s first and last date with zero sales.</span></label>'+
+   '<p class="tiny muted">UK dates without timezone are treated as trading dates. If using an export for several branches, match locations or split by branch. Complete totals replace previous imported totals for that date; they are not appended.</p>'+
+   '<div class="tw"><table><thead><tr>'+f.header.map(v=>'<th>'+esc(v)+'</th>').join('')+'</tr></thead><tbody>'+f.rows.slice(0,4).map(row=>'<tr>'+row.map(v=>'<td>'+esc(v.slice(0,100))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
+   '<button class="btn primary" style="margin-top:12px" onclick="ssReviewSales()">Validate and preview totals</button>';
+  if(f.mapping.store>=0)$('#ssSalesStore').value='mapped';else $('#ssSalesStore').value=S.store==='ALL'?STORES[0].id:S.store;
+ }catch(e){err.textContent=e.message;}
+}
+function ssClearSalesReview(){ssSalesPlan=null;const el=$('#ssSalesReview');if(el)el.innerHTML='';const err=$('#ssSalesResult');if(err)err.textContent='';}
+function ssSalesOptions(){return {mapping:Object.fromEntries(SS_SALES_FIELDS.map(([k])=>[k,Number($('#ssMap_'+k).value)])),dateStyle:$('#ssSalesDateStyle').value,decimal:$('#ssSalesDecimal').value,store:$('#ssSalesStore').value,mode:$('#ssSalesMode').value,fill:$('#ssSalesFill').checked};}
+function ssReviewSales(useManual=false){
+ if(!ssSalesFile)return;const review=$('#ssSalesReview'),err=$('#ssSalesResult'),manual={};
+ if(useManual)document.querySelectorAll('[data-ss-sales-match]').forEach(el=>{if(el.value)manual[el.dataset.ssSalesMatch]=el.value;});
+ ssSalesPlan=null;err.textContent='';review.innerHTML='';
+ try{
+  const plan=ssUniversalSalesPlan(ssSalesFile,ssSalesOptions(),manual);
+  if(plan.unmatched.length){review.innerHTML='<div class="notice"><b>'+plan.unmatched.length+' unmatched product identifiers.</b> Match them to your inventory. No data has been imported.</div>'+plan.unmatched.slice(0,50).map(r=>'<label class="field"><span>'+esc([r.name,r.sku,r.barcode].filter(Boolean).join(' · '))+' ('+r.count+' rows)</span><select data-ss-sales-match="'+esc(r.key)+'"><option value="">Select product</option>'+DB.inventory.filter(p=>p.store===r.store).map(p=>'<option value="'+esc(p.sku)+'" '+(manual[r.key]===p.sku?'selected':'')+'>'+esc(p.name+' · '+p.sku)+'</option>').join('')+'</select></label>').join('')+(plan.unmatched.length>50?'<p>More than 50 unmatched identifiers. Import missing product records or split the export before continuing.</p>':'<button class="btn primary" onclick="ssReviewSales(true)">Validate matches</button>');return;}
+  ssSalesPlan={...plan,manual,options:ssSalesOptions(),file:ssSalesFile};
+  review.innerHTML='<div class="notice" style="margin-top:12px"><b>Ready to import</b><br>'+plan.products+' products · '+plan.rows.length+' daily totals · '+plan.units+' net units<br>'+plan.min+' to '+plan.max+'<br>'+plan.overwritten+' previously imported totals will be replaced · '+plan.skipped+' excluded status rows · '+plan.returns+' return lines · '+plan.filled+' zero days added.</div>'+
+  '<div class="tw"><table><thead><tr><th>Trading date</th><th>Product</th><th>Net units</th></tr></thead><tbody>'+plan.rows.slice(0,12).map(r=>'<tr><td>'+esc(r.day)+'</td><td>'+esc(r.name)+'</td><td>'+r.qty+'</td></tr>').join('')+'</tbody></table></div>'+
+  '<label style="display:flex;gap:8px;align-items:flex-start;margin:12px 0"><input id="ssConfirmFullTotals" type="checkbox" style="min-height:0;width:auto"> <span>I confirm these are complete product-day totals (or all transaction lines for these days), with voids/returns correctly handled.</span></label><button class="btn primary" onclick="ssCommitUniversalSales()">Import validated sales</button>';
+ }catch(e){err.textContent=e.message;}
+}
+async function ssCommitUniversalSales(){
+ if(!ssReady||ssBusy||!ssSalesPlan)return;if(!$('#ssConfirmFullTotals')?.checked)return toast('Confirm the export contains complete daily totals first.','err');
+ const saved=ssSalesPlan,err=$('#ssSalesResult');let plan;
+ try{plan=ssUniversalSalesPlan(saved.file,saved.options,saved.manual);if(plan.unmatched.length)throw Error('Products have changed. Review the import again.');}catch(e){err.textContent=e.message;return;}
+ ssBusy=true;const before=ssRaw();
+ try{await ssQueue;ssApplyCsv(plan.rows,'sales');DB.salesImports=DB.salesImports||[];DB.salesImports.unshift({ts:Date.now(),min:plan.min,max:plan.max,rows:plan.rows.length,products:plan.products,units:plan.units,mode:saved.options.mode});DB.salesImports=DB.salesImports.slice(0,100);const raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBusy=false;ssSalesPlan=null;ssScheduleCloud();closeModal();renderNav();render();toast('Imported '+plan.rows.length+' daily totals for '+plan.products+' products. Replenishment updated.');}
+ catch(e){ssRestore(before);ssBusy=false;err.textContent='Import not saved: '+e.message;}
+}
+
 function importModal(kind='products'){
+ if(kind==='sales')return ssSalesImportModal();
  ssImportKind=kind;
  modal({wide:true,title:'Import CSV',sub:'Validate product records or historical daily sales before saving',body:'<div class="row" style="flex-wrap:wrap;margin-bottom:12px"><button class="btn '+(kind==='products'?'primary':'')+'" onclick="importModal(\'products\')">Product inventory</button><button class="btn '+(kind==='sales'?'primary':'')+'" onclick="importModal(\'sales\')">Daily sales history</button></div><p class="muted">'+(kind==='sales'?'Use one row per date and product (SKU, barcode or unique name). Include explicit zero-sales days. Import dates before today and before any matching recorded POS receipts. At least 14 consecutive completed trading days are needed for a forecast. This import does not create receipts, revenue or change stock.':'Only name, current_stock and selling_price are required. SKU is generated automatically if blank; barcode is optional. Blank store uses the selected store (or first store). Default supplier, Ambient category, reorder point 5 and pack size 1 apply to new rows if omitted; missing cost is 0 (enter actual cost for accurate profit). Stock quantities replace existing balances. Common headings such as product name, stock and price are accepted.')+'</p><div class="why mono tiny" style="overflow-wrap:anywhere;margin:12px 0">'+(kind==='sales'?SS_SALES_COLUMNS:SS_PRODUCT_COLUMNS).join(',')+'</div><div class="row" style="flex-wrap:wrap;margin-bottom:12px"><button class="btn" onclick="ssDownloadCsv(ssCsvTemplate(ssImportKind),ssImportKind===\'sales\'?\'smartstock-sales-template.csv\':\'smartstock-products-template.csv\')">Download CSV template</button><label class="field"><span>Upload CSV file</span><input type="file" accept=".csv,text/csv,text/plain" onchange="ssLoadCsv(this)"></label></div><label class="field"><span>Or paste CSV content</span><textarea id="csvIn" rows="8" placeholder="'+esc(ssCsvTemplate(kind))+'"></textarea></label><pre id="csvResult" style="white-space:pre-wrap;font:inherit;margin-top:12px;color:var(--rose)"></pre><p class="tiny muted">Store IDs: '+STORES.map(s=>esc(s.id+' '+s.name)).join(' · ')+'<br>Supplier IDs: '+SUPPLIERS.map(s=>esc(s.id+' '+s.name)).join(' · ')+'</p>',foot:'<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="validate-csv">Validate and import</button>'});
 }
