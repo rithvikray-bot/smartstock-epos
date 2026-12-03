@@ -3173,7 +3173,7 @@ const SS_SALES_FIELDS=[
 ];
 function ssHeaderKey(s){return String(s||'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
 function ssUniversalTable(input,separator='auto'){
- const source=String(input||'').replace(/^\uFEFF/,'');
+ const source=String(input||'').replace(/^\uFEFF/,'').replace(/^(?:[ \t]*\r?\n)+/,'');
  if(source.length>5000000)throw Error('File exceeds 5 MB. Export in smaller date ranges.');
  if(!source.trim())throw Error('Choose a file or paste its contents.');
  const separators=[',',';','\t','|'];
@@ -3264,7 +3264,7 @@ function ssUniversalSalesPlan(file,options,manual={}){
  if(!rows.length)throw Error('No valid completed sales rows found.');
  if(options.fill){
   const ranges=new Map();for(const r of rows){const t=ranges.get(r.key)||{...r,min:r.day,max:r.day};if(r.day<t.min)t.min=r.day;if(r.day>t.max)t.max=r.day;ranges.set(r.key,t);}
-  for(const t of ranges.values())for(let d=t.min;d<=t.max;d=ssDateShift(d,1)){const k=t.key+'|'+d;if(!groups.has(k)&&!receiptKeys.has(k)){const entry={sku:t.sku,store:t.store,key:t.key,day:d,qty:0,name:t.name,filled:true};rows.push(entry);if(rows.length>50000)throw Error('Expanded dates exceed 50,000 rows; use smaller exports or disable zero-day filling.');}}
+  for(const t of ranges.values())for(let d=t.min;d<=t.max;d=ssDateShift(d,1)){const k=t.key+'|'+d;if(!groups.has(k)&&!receiptKeys.has(k)){if((DB.actualHistory?.[t.key]?.days?.[d]||0)>0)throw Error('Zero-day filling would replace existing nonzero sales for '+t.name+' on '+d+'. Disable zero filling or supply the complete day.');const entry={sku:t.sku,store:t.store,key:t.key,day:d,qty:0,name:t.name,filled:true};rows.push(entry);if(rows.length>50000)throw Error('Expanded dates exceed 50,000 rows; use smaller exports or disable zero-day filling.');}}
  }
  const days=rows.map(r=>r.day).sort(),overwritten=rows.filter(r=>Object.hasOwn(DB.actualHistory?.[r.key]?.days||{},r.day)).length;
  return {rows,unmatched:[],matched,skipped,returns,overwritten,products:new Set(rows.map(r=>r.key)).size,min:days[0],max:days.at(-1),units:sum(rows.map(r=>r.qty)),filled:rows.filter(r=>r.filled).length};
@@ -3298,7 +3298,7 @@ function ssPrepareSales(){
    '<label class="field"><span>Destination</span><select id="ssSalesStore" onchange="ssClearSalesReview()">'+option('mapped','Match store column to existing stores',false)+storeOptions+'</select></label>'+
    '<label class="field"><span>Export type</span><select id="ssSalesMode" onchange="ssClearSalesReview()"><option value="daily">Daily product totals</option><option value="lines">Complete transaction-line export (sum rows by day)</option></select></label></div>'+
    '<label style="display:flex;gap:8px;align-items:flex-start;margin:12px 0"><input type="checkbox" id="ssSalesFill" onchange="ssClearSalesReview()" style="min-height:0;width:auto"> <span>My export covers all trading days. Fill missing dates between each product’s first and last date with zero sales.</span></label>'+
-   '<p class="tiny muted">UK dates without timezone are treated as trading dates. If using an export for several branches, match locations or split by branch. Complete totals replace previous imported totals for that date; they are not appended.</p>'+
+   '<p class="tiny muted">UK dates without timezone are treated as trading dates. If using an export for several branches, match locations or split by branch. Complete totals replace previous imported totals for that date; they are not appended. Export completed transactions with net quantities or signed return lines. Status rows such as voided, cancelled, pending and refunded are excluded; check your source report’s meaning.</p>'+
    '<div class="tw"><table><thead><tr>'+f.header.map(v=>'<th>'+esc(v)+'</th>').join('')+'</tr></thead><tbody>'+f.rows.slice(0,4).map(row=>'<tr>'+row.map(v=>'<td>'+esc(v.slice(0,100))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
    '<button class="btn primary" style="margin-top:12px" onclick="ssReviewSales()">Validate and preview totals</button>';
   if(f.mapping.store>=0)$('#ssSalesStore').value='mapped';else $('#ssSalesStore').value=S.store==='ALL'?STORES[0].id:S.store;
@@ -3308,7 +3308,7 @@ function ssClearSalesReview(){ssSalesPlan=null;const el=$('#ssSalesReview');if(e
 function ssSalesOptions(){return {mapping:Object.fromEntries(SS_SALES_FIELDS.map(([k])=>[k,Number($('#ssMap_'+k).value)])),dateStyle:$('#ssSalesDateStyle').value,decimal:$('#ssSalesDecimal').value,store:$('#ssSalesStore').value,mode:$('#ssSalesMode').value,fill:$('#ssSalesFill').checked};}
 function ssReviewSales(useManual=false){
  if(!ssSalesFile)return;const review=$('#ssSalesReview'),err=$('#ssSalesResult'),manual={};
- if(useManual)document.querySelectorAll('[data-ss-sales-match]').forEach(el=>{if(el.value)manual[el.dataset.ssSalesMatch]=el.value;});
+ if(useManual){const selects=[...document.querySelectorAll('[data-ss-sales-match]')];if(selects.some(el=>!el.value)){err.textContent='Match every listed product before continuing.';return;}selects.forEach(el=>{manual[el.dataset.ssSalesMatch]=el.value;});}
  ssSalesPlan=null;err.textContent='';review.innerHTML='';
  try{
   const plan=ssUniversalSalesPlan(ssSalesFile,ssSalesOptions(),manual);
