@@ -4312,6 +4312,7 @@ NAV[0].items.unshift({id:'today',label:'Today',icon:'M12 3v2M12 19v2M4.2 4.2l1.4
 /* Private shared workspace. Revision-checked writes, automatic pull for clean devices.
    Concurrent edits are preserved locally for manual reconciliation. */
 let ssCloudKey='',ssCloudRev=0,ssCloudTimer=null,ssCloudSending=false,ssCloudBlocked=false,ssCloudLast='',ssCloudText='Local only',ssCloudNeedsSync=false,ssCloudBase=null,ssCloudEpoch=0;
+function ssNormalizeAccessKey(v){return String(v||'').normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/[\s\u200b-\u200d\ufeff]/g,'').toLowerCase();}
 function ssCloudStatus(t){ssCloudText=t;const el=$('#ssCloudBadge');if(el)el.textContent=t;const status=$('#ssCloudStatus');if(status)status.textContent=t;}
 function ssSnapshot(){return JSON.parse(ssRaw());}
 function ssCloudData(){return JSON.stringify({snapshot:ssSnapshot(),receipts:[...E.sales].sort((a,b)=>String(a.id).localeCompare(String(b.id)))});}
@@ -4345,7 +4346,7 @@ async function ssCloudApply(remote,expected,epoch,force=false){
  finally{ssBusy=false;if(app)app.inert=false;if(overlay)overlay.inert=false;}
  ssCloudStatus('Shared workspace synced');if(force)closeModal();renderNav();if(S.page==='product'&&!S.product)go('inventory');else render();return true;
 }
-function ssCloudError(e){if(e.status===409)ssCloudConflict();else if(e.status===401){ssCloudKey='';try{sessionStorage.removeItem('ss_cloud_session');}catch(x){}ssCloudStatus('Access key rejected');}else if(e.status===503)ssCloudStatus('Database not configured');else ssCloudStatus('Cloud unavailable · local saved');ssCloudMsg(e.message);}
+function ssCloudError(e){if(e.status===409)ssCloudConflict();else if(e.status===401){ssCloudKey='';try{sessionStorage.removeItem('ss_cloud_session');}catch(x){}ssCloudBlocked=true;ssCloudStatus('Access key rejected');}else if(e.status===503)ssCloudStatus('Database not configured');else ssCloudStatus('Cloud unavailable · local saved');ssCloudMsg(e.status===401?'Access key rejected. Paste the current key and try again; disconnect first to clear any old saved session.':e.message);}
 async function ssCloudPush(){
  if(!ssReady||!ssCloudKey||ssCloudBlocked||ssCloudSending||ssBusy)return;
  if(!navigator.onLine){ssCloudStatus('Offline · local records');return;}
@@ -4380,14 +4381,14 @@ function ssBackup(){
  a.href=url;a.download='smartstock-device-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function ssCloudModal(){
- modal({title:'Shared workspace · desktop + mobile',sub:'Use the same private store access key on both devices',body:'<p>Status: <b id="ssCloudStatus">'+esc(ssCloudText)+'</b></p><label class="field"><span>Store access key (configured on Vercel)</span><input type="password" id="ssCloudInput" autocomplete="off" placeholder="Enter private key"></label><p class="tiny muted">Connect the main till first, then join from the second device. Online changes sync automatically and a clean device checks for updates every 15 seconds. Offline records stay local. One active billing till is recommended; concurrent changes need reconciliation. The key stays in session storage; re-enter when the session ends.</p><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssCloudConnect()">Connect / sync now</button><button class="btn" onclick="ssCloudRestore()">Join existing workspace</button><button class="btn" onclick="ssBackup()">Export local backup</button><button class="btn" onclick="ssCloudDisconnect()">Disconnect</button></div><div id="ssCloudMessage" class="muted tiny" style="margin-top:12px"></div>'});
+ modal({title:'Shared workspace · desktop + mobile',sub:'Use the same private store access key on both devices',body:'<p>Status: <b id="ssCloudStatus">'+esc(ssCloudText)+'</b></p><label class="field"><span>Store access key (configured on Vercel)</span><input type="password" id="ssCloudInput" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste private access key"></label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:auto;min-height:0" onchange="document.getElementById(\'ssCloudInput\').type=this.checked?\'text\':\'password\'">Show access key</label><p class="tiny muted">Connect the main till first, then join from the second device. Online changes sync automatically and a clean device checks for updates every 15 seconds. Offline records stay local. One active billing till is recommended; concurrent changes need reconciliation. The key stays in session storage; re-enter when the session ends.</p><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssCloudConnect()">Connect / sync now</button><button class="btn" onclick="ssCloudRestore()">Join existing workspace</button><button class="btn" onclick="ssBackup()">Export local backup</button><button class="btn" onclick="ssCloudDisconnect()">Disconnect</button></div><div id="ssCloudMessage" class="muted tiny" style="margin-top:12px"></div>'});
 }
 function ssCloudMsg(t){const el=$('#ssCloudMessage');if(el)el.textContent=t;}
 function ssCloudDisconnect(){ssCloudEpoch++;ssCloudKey='';ssCloudBlocked=true;clearTimeout(ssCloudTimer);try{sessionStorage.removeItem('ss_cloud_session');}catch(e){}ssCloudStatus('Local only');ssCloudMsg('Disconnected. Local records retained.');}
 function ssRememberSession(){try{sessionStorage.setItem('ss_cloud_session',ssCloudKey);}catch(e){}}
 async function ssCloudConnect(auto=false){
  if(!ssReady||ssCloudSending||ssBusy)return;
- const k=(auto?ssCloudKey:$('#ssCloudInput')?.value.trim()||ssCloudKey);if(!k){ssCloudMsg('Enter the store access key.');return;}
+ const k=ssNormalizeAccessKey(auto?ssCloudKey:$('#ssCloudInput')?.value.trim()||ssCloudKey);if(!k){ssCloudMsg('Enter the store access key.');return;}
  ssCloudKey=k;ssCloudBlocked=true;ssCloudSending=true;const epoch=++ssCloudEpoch;ssCloudStatus('Connecting…');
  try{
   const remote=await ssCloudRequest('GET',null,'revision');if(epoch!==ssCloudEpoch)return;
@@ -4404,7 +4405,7 @@ async function ssCloudConnect(auto=false){
 async function ssCloudRestore(){
  if(!ssReady||ssCloudSending||ssBusy)return;
  if(E.cart.length){ssCloudMsg('Finish or clear the open cart before joining.');return;}
- const k=$('#ssCloudInput')?.value.trim()||ssCloudKey;if(!k){ssCloudMsg('Enter the store access key.');return;}
+ const k=ssNormalizeAccessKey($('#ssCloudInput')?.value.trim()||ssCloudKey);if(!k){ssCloudMsg('Enter the store access key.');return;}
  ssCloudKey=k;ssCloudBlocked=true;ssCloudSending=true;const epoch=++ssCloudEpoch;ssCloudStatus('Checking shared workspace…');
  try{
   await ssQueue;const expected=ssCloudData(),remote=await ssCloudRequest();if(epoch!==ssCloudEpoch)return;
