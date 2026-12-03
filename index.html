@@ -899,7 +899,53 @@ resetDB();
 const supplier = id => SUPPLIERS.find(s=>s.id===id);
 const storeOf = id => STORES.find(s=>s.id===id);
 const cat = sku => CATALOGUE.find(c=>c.sku===sku);
-const salesOf = (store,sku)=>DB.sales[store+'|'+sku]||[];
+
+/* Actual historical units are stored by UK trading date. Receipts remain the
+   authority for POS sales. Never blend synthetic demo demand with real data. */
+const SS_UK_DAY_FORMAT=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'});
+function ssUKDay(value=Date.now()){const parts=SS_UK_DAY_FORMAT.formatToParts(new Date(value));return ['year','month','day'].map(k=>parts.find(p=>p.type===k).value).join('-');}
+function ssDateShift(day,n){const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
+function ssDateLabel(day){return new Date(day+'T12:00:00');}
+function ssReal(store,sku){return !!DB.actualHistory?.[store+'|'+sku];}
+function ssHistoryStart(store,sku){
+ const key=store+'|'+sku;DB.actualHistory=DB.actualHistory||{};
+ if(!DB.actualHistory[key]){
+  const days=E.sales.filter(r=>r.store===store&&r.lines.some(l=>l.sku===sku)).map(r=>ssUKDay(r.ts)).sort();
+  DB.actualHistory[key]={start:days[0]||ssUKDay(),days:{}};
+ }
+ return DB.actualHistory[key];
+}
+function ssReceiptDays(store,sku){
+ const counts={};for(const r of E.sales){if(r.store!==store)continue;const qty=sum(r.lines.filter(l=>l.sku===sku).map(l=>l.qty));if(!qty)continue;const day=ssUKDay(r.ts);counts[day]=(counts[day]||0)+(r.voided?0:qty);}
+ return counts;
+}
+function ssHistoryInfo(store,sku){
+ const key=store+'|'+sku,record=DB.actualHistory?.[key];
+ if(!record){const values=DB.sales[key]||[];return {real:false,values,completed:values,anchor:TODAY,dates:values.map((_,i)=>addDays(TODAY,i-values.length+1)),source:'Synthetic demo history'};}
+ const today=ssUKDay(),receiptDays=ssReceiptDays(store,sku),values=[],dates=[];
+ for(let i=0;i<=90;i++){
+  const day=ssDateShift(today,-i),hasReceipt=Object.hasOwn(receiptDays,day),hasImport=Object.hasOwn(record.days,day);
+  if(!hasReceipt&&!hasImport&&day<record.start)break;
+  values.unshift(hasReceipt?receiptDays[day]:hasImport?record.days[day]:0);dates.unshift(ssDateLabel(day));
+ }
+ return {real:true,values:values.slice(-90),completed:values.slice(0,-1).slice(-90),anchor:ssDateLabel(today),dates:dates.slice(-90),source:'Recorded sales + imported daily totals'};
+}
+const salesOf=(store,sku)=>ssHistoryInfo(store,sku).values;
+function ssForecastHistory(store,sku){return ssHistoryInfo(store,sku).completed;}
+function ssHistoryAnchor(store,sku){return ssReal(store,sku)?ssDateLabel(ssUKDay()):TODAY;}
+function ssHistoryDates(store,sku,n){return ssHistoryInfo(store,sku).dates.slice(-n);}
+function ssEnsureCatalogue(){
+ for(const it of DB.inventory){
+  if(!cat(it.sku))CATALOGUE.push({sku:it.sku,name:it.name,cat:it.cat,cost:it.cost,price:it.price,pack:it.pack||12,shelf:it.shelf||180,sup:it.sup,base:0,dow:DOW_FLAT,cover:10,barcode:it.barcode});
+  if(!ssReal(it.store,it.sku)&&(DB.sales[it.store+'|'+it.sku]||[]).length<14)ssHistoryStart(it.store,it.sku);
+ }
+}
+function ssManualOrder(it,mult=1){
+ const sp=supplier(it.sup),p=cat(it.sku),pack=it.pack||p.pack||1,moq=sp.moq||1,point=it.reorder||0,incoming=onOrderUnits(it.store,it.sku),position=it.stock+incoming,target=point+pack;
+ const gap=Math.max(0,target-position),qty=position<=point&&gap>0?Math.ceil(Math.max(gap,moq)/pack)*pack:0;
+ return {manual:true,historyDays:ssForecastHistory(it.store,it.sku).length,dailyDemand:0,qty,target,gap,leadDemand:0,coverDemand:0,safety:0,cover:0,lead:sp.lead,moq,pack,reason:'Manual reorder threshold — fewer than 14 completed trading days; forecast not available.',status:qty>0?(it.stock===0?'Urgent':'Suggested'):'No action',onOrder:incoming,reserved:0,inventoryPosition:position,reorderPoint:point,a7:0,a14:0,a30:0,forecastTotal:0,wasteNote:null};
+}
+
 
 function statusOf(it){
   if(it.stock<=0) return 'Out of Stock';
@@ -910,7 +956,7 @@ function statusOf(it){
 function badgeClass(st){
   return {'Healthy':'b-healthy','Low Stock':'b-low','Out of Stock':'b-out','Overstock':'b-over','Expiry Risk':'b-exp'}[st]||'b-neutral';
 }
-function daysToExpiry(it){ return Math.round((it.expiry-TODAY)/dayMs); }
+function daysToExpiry(it){ return Math.round((it.expiry-ssHistoryAnchor(it.store,it.sku))/dayMs); }
 
 /* ---------- stock ledger ---------- */
 const OPEN_PO_STATUSES=['Draft','Pending Approval','Approved','Partially received'];
@@ -929,7 +975,7 @@ function incomingRisk(it,demand){
 }
 function ledgerAdd(it,type,qty,note,ref){
   DB.ledger.unshift({id:'LDG-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)),
-    sku:it.sku, store:it.store, type, qty, date:TODAY, source:'Store Manager', ref:ref||null, note});
+    sku:it.sku, store:it.store, type, qty, date:new Date(), source:'Store Manager', ref:ref||null, note});
 }
 function ledgerOf(sku,store){ return DB.ledger.filter(l=>l.sku===sku&&l.store===store).sort((a,b)=>b.date-a.date); }
 /* Expected stock is the recorded/system balance — opening stock plus every
@@ -945,19 +991,19 @@ function expectedStock(it){ return it.stock; }
    forecast[i]  = baseline × dowFactor × trend
    This is an explicitly simple statistical baseline, not a trained model. */
 function forecast(store,sku,horizon){
-  const hist = salesOf(store,sku);
+  const info=ssHistoryInfo(store,sku),hist=info.completed,anchor=info.anchor;
   if(hist.length<14) return {ok:false,reason:'Not enough sales history to forecast.',daily:[],total:0};
   const last14 = hist.slice(-14), last7 = hist.slice(-7), prev7 = hist.slice(-14,-7);
   const baseline = avg(last14);
   const trend = clamp(avg(prev7)>0 ? avg(last7)/avg(prev7) : 1, 0.85, 1.15);
   const window = hist.slice(-56);
-  const startIdx = HISTORY_DAYS - window.length;
+  const endOffset=info.real?1:0;
   const byDow = [[],[],[],[],[],[],[]];
-  window.forEach((v,i)=>{ const d=addDays(TODAY,-(HISTORY_DAYS-1-(startIdx+i))); byDow[(d.getDay()+6)%7].push(v); });
+  window.forEach((v,i)=>{ const d=addDays(anchor,-(window.length-1-i+endOffset)); byDow[(d.getDay()+6)%7].push(v); });
   const dowF = byDow.map(a=> clamp(baseline>0 ? avg(a)/baseline : 1, 0.6, 1.5));
   const daily=[];
   for(let i=1;i<=horizon;i++){
-    const d = addDays(TODAY,i);
+    const d = addDays(anchor,i);
     daily.push({date:d, units: Math.max(0, baseline * dowF[(d.getDay()+6)%7] * trend)});
   }
   const vol = Math.sqrt(avg(last14.map(v=>(v-baseline)**2)))/(baseline||1);
@@ -1011,15 +1057,15 @@ function computeOrder({dailyDemand, stock, onOrder=0, reserved=0, lead, safetyDa
 
 function recommend(it,mult=1){
   const sup = supplier(it.sup), p = cat(it.sku);
-  const hist = salesOf(it.store, it.sku);
-  if(hist.length<14) return null;
+  const hist = ssForecastHistory(it.store, it.sku);
+  if(hist.length<14) return ssManualOrder(it,mult);
   const a7=avg(hist.slice(-7)), a14=avg(hist.slice(-14)), a30=avg(hist.slice(-30));
   const dailyDemand = (0.50*a7 + 0.30*a14 + 0.20*a30)*mult;
   const reviewPeriod = Math.min(coverOf(p), CFG.reviewPeriodCap);
   const onOrder = onOrderUnits(it.store, it.sku);
 
   let out = computeOrder({dailyDemand, stock:it.stock, onOrder, lead:sup.lead,
-    safetyDays:CFG.safetyDays, reviewPeriod, pack:p.pack, moq:sup.moq});
+    safetyDays:CFG.safetyDays, reviewPeriod, pack:it.pack||p.pack, moq:sup.moq});
 
   // waste-risk connection: an accepted action on this line caps or clears the order
   let wasteNote=null;
@@ -1035,10 +1081,10 @@ function recommend(it,mult=1){
       wasteNote = 'Order delayed to zero — accepted waste-risk action while existing stock sells through.';
     }
     let qty=0;
-    if(gap>0){ qty=Math.ceil(gap/p.pack)*p.pack; if(qty<sup.moq) qty=Math.ceil(sup.moq/p.pack)*p.pack; }
+    if(gap>0){ const pack=it.pack||p.pack;qty=Math.ceil(gap/pack)*pack; if(qty<sup.moq) qty=Math.ceil(sup.moq/pack)*pack; }
     out = {...out, qty, gap, status: qty>0?out.status:'No action'};
   }
-  return {...out, wasteNote, a7, a14, a30, forecastTotal: dailyDemand*(sup.lead+reviewPeriod)};
+  return {...out, manual:false,historyDays:hist.length,wasteNote, a7, a14, a30, forecastTotal: dailyDemand*(sup.lead+reviewPeriod)};
 }
 
 function allRecommendations(){
@@ -1239,7 +1285,7 @@ function pageOverviewLegacy(){
   for(let i=days-1;i>=0;i--){
     const d=addDays(TODAY,-i); labels.push(fmtShort(d));
     let rev=0,u=0;
-    inv.forEach(it=>{ const s=salesOf(it.store,it.sku); const v=s[HISTORY_DAYS-1-i]||0; rev+=v*it.price; u+=v; });
+    inv.forEach(it=>{ const s=salesOf(it.store,it.sku); const v=s.at(-1-i)||0; rev+=v*it.price; u+=v; });
     revenue.push(Math.round(rev)); units.push(u);
   }
   const prev = sum(revenue.slice(0,Math.floor(days/2))), curr = sum(revenue.slice(Math.floor(days/2)));
@@ -1409,7 +1455,7 @@ function pageProduct(){
   if(!it) return `<div class="empty"><h4>Product not found</h4><button class="btn" data-nav="inventory">Back to inventory</button></div>`;
   const p=cat(it.sku), sup=supplier(it.sup), st=statusOf(it), rec=recommend(it);
   const hist=salesOf(it.store,it.sku).slice(-30);
-  const labels=hist.map((_,i)=>fmtShort(addDays(TODAY,-(hist.length-1-i))));
+  const labels=ssHistoryDates(it.store,it.sku,30).map(fmtShort);
   const f=forecast(it.store,it.sku,14);
   const fLabels=f.daily.map(d=>fmtShort(d.date));
   // inventory movement reconstruction
@@ -1460,7 +1506,7 @@ function pageProduct(){
     </div>
 
     <div class="grid" style="gap:16px">
-      <div class="panel"><div class="panel-head"><div><h3>Sales history</h3><div class="sub">Units sold per day, last 30 days</div></div></div>
+      <div class="panel"><div class="panel-head"><div><h3>Sales history</h3><div class="sub">${ssHistoryInfo(it.store,it.sku).source} · recorded daily units</div></div></div>
         <div class="panel-body">${lineChart([{data:hist,color:'var(--emerald)',fill:true,dots:false}],labels,{h:220})}</div></div>
       <div class="grid" style="grid-template-columns:1fr 1fr;gap:16px">
         <div class="panel"><div class="panel-head"><h3>Inventory movement</h3></div>
@@ -1491,9 +1537,9 @@ function pageForecasting(){
   const store=S.fcStore, sku=S.fcProduct, h=S.fcHorizon;
   const it=DB.inventory.find(i=>i.store===store&&i.sku===sku);
   const hist=salesOf(store,sku);
-  const shown=hist.slice(-30);
+  const shown=hist.slice(-30),info=ssHistoryInfo(store,sku);
   const f=forecast(store,sku,h);
-  const combinedLabels=[...shown.map((_,i)=>fmtShort(addDays(TODAY,-(30-1-i)))), ...f.daily.map(d=>fmtShort(d.date))];
+  const combinedLabels=[...ssHistoryDates(store,sku,30).map(fmtShort), ...f.daily.map(d=>fmtShort(d.date))];
   const histSeries=[...shown, ...f.daily.map(()=>null)].map(v=>v===null?null:v);
   const padded=[...shown.map(()=>null),...f.daily.map(d=>d.units)];
   // build two aligned arrays without nulls by splitting charts
@@ -1513,7 +1559,7 @@ function pageForecasting(){
   ${S.loading? `<div class="panel"><div class="panel-body"><div class="skel" style="height:22px;width:38%;margin-bottom:14px"></div>
     <div class="skel" style="height:230px"></div></div></div>`
   : !f.ok ? `<div class="panel"><div class="empty"><h4>Not enough data to forecast</h4>
-      <p>This product has fewer than 14 days of sales history in the demo dataset. Add more history before relying on a projection.</p></div></div>`
+      <p>Fewer than 14 completed days of sales history. Import dated historical sales (including zero-sales days) or record sales across more trading days. Manual reorder-point rules are available now.</p></div></div>`
   : `
   <div class="kpis" style="margin-bottom:16px">
     ${kpiCard('Forecast demand ('+h+'d)',Math.round(f.total)+' units','<span class="chip">Baseline method</span>','')}
@@ -1525,8 +1571,8 @@ function pageForecasting(){
 
   <div class="grid" style="grid-template-columns:1fr 1fr;align-items:start">
     <div class="panel"><div class="panel-head"><div><h3>Historical sales</h3><div class="sub">Units sold per day, last 30 days</div></div></div>
-      <div class="panel-body">${lineChart([{data:shown,color:'var(--emerald)',fill:true,dots:false}],shown.map((_,i)=>fmtShort(addDays(TODAY,-(29-i)))),{h:240})}</div></div>
-    <div class="panel"><div class="panel-head"><div><h3>Forecast</h3><div class="sub">Projected units per day, next ${h} days</div></div><span class="chip">Simulated</span></div>
+      <div class="panel-body">${lineChart([{data:shown,color:'var(--emerald)',fill:true,dots:false}],ssHistoryDates(store,sku,30).map(fmtShort),{h:240})}</div></div>
+    <div class="panel"><div class="panel-head"><div><h3>Forecast</h3><div class="sub">Projected units per day, next ${h} days</div></div><span class="chip">${info.real?'Recorded data':'Demo history'}</span></div>
       <div class="panel-body">${lineChart([{data:f.daily.map(d=>d.units),color:'var(--blue)',fill:true,dash:true,dots:h<=14}],f.daily.map(d=>fmtShort(d.date)),{h:240})}</div></div>
   </div>
 
@@ -1540,7 +1586,7 @@ function pageForecasting(){
       <div class="stat-line"><span class="muted">Not modelled</span><b>Promotions, weather, local events, price changes</b></div>
       <div class="why" style="margin-top:14px">
         <b style="font-size:13.5px">Limitations</b>
-        <p class="tiny muted" style="margin:6px 0 0">This forecast is a transparent statistical baseline over synthetic sales records. It extrapolates recent averages and weekday patterns only. It has no validated accuracy figure, it does not learn from outcomes, and it should not be treated as a production machine learning model. Longer horizons carry materially more error than shorter ones.</p>
+        <p class="tiny muted" style="margin:6px 0 0">This forecast is a transparent statistical baseline over the selected product’s recorded or explicitly labelled synthetic history. It extrapolates recent averages and weekday patterns only. It has no validated accuracy figure, it does not learn from outcomes, and it should not be treated as a production machine learning model. Longer horizons carry materially more error than shorter ones.</p>
       </div>
     </div></div>
     <div class="grid" style="gap:16px">
@@ -1555,7 +1601,7 @@ function pageForecasting(){
         <div class="panel-body">${barChart(['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],f.dowF.map(v=>+(v*f.baseline).toFixed(1)),'var(--blue)',190)}</div></div>
     </div>
   </div>`}
-  ${demoNote('Forecasts are generated in the browser from synthetic sales history. No accuracy has been measured and no trained model is used.')}`;
+  ${demoNote('Forecasts use completed UK trading days for imported/registered products. Synthetic demo history stays separate. No accuracy has been measured; no trained model is used.')}`;
 }
 
 
@@ -1568,21 +1614,21 @@ function rpSave(){try{localStorage.setItem('ss_rp',JSON.stringify({m:S.rpMult,id
 const r1 = n => (Math.round(n*10)/10).toLocaleString('en-GB',{maximumFractionDigits:1});
 
 function rpModel(it,mult){
-  const sup=supplier(it.sup), hist=salesOf(it.store,it.sku);
+  const sup=supplier(it.sup), hist=ssForecastHistory(it.store,it.sku),anchor=ssHistoryAnchor(it.store,it.sku);
   const rec=recommend(it,mult); if(!rec) return null;
   const d=rec.dailyDemand, incoming=rec.onOrder, pos=rec.inventoryPosition;
   const cover=d>0?it.stock/d:Infinity;
-  const stockoutDate=isFinite(cover)?addDays(TODAY,Math.floor(cover)):null;
+  const stockoutDate=isFinite(cover)?addDays(anchor,Math.floor(cover)):null;
   const risk = cover<rec.lead ? 'High' : cover<rec.lead+CFG.safetyDays ? 'Medium' : 'Low';
   const daysToPoint = d>0 ? Math.max(0,Math.floor((pos-rec.reorderPoint)/d)) : 999;
-  const orderBy = addDays(TODAY, daysToPoint);
+  const orderBy = addDays(anchor, rec.manual?0:daysToPoint);
   const delivery = addDays(orderBy, rec.lead);
   const s7=sum(hist.slice(-7)), s30=sum(hist.slice(-30)), s90=sum(hist.slice(-90));
   const prev7=sum(hist.slice(-14,-7)), trend=prev7>0?(s7-prev7)/prev7*100:0;
   const last28=hist.slice(-28), m=avg(last28), cv=m>0?Math.sqrt(avg(last28.map(v=>(v-m)**2)))/m:1;
   const conf = hist.length<30 ? 'Low' : (hist.length>=60 && cv<0.35) ? 'High' : 'Medium';
   const rawOrder=Math.max(0,rec.target-pos);
-  return {it,sup,rec,hist,d,incoming,pos,cover,stockoutDate,risk,orderBy,delivery,s7,s30,s90,trend,cv,conf,rawOrder,
+  return {it,sup,rec,hist,anchor,d,incoming,pos,cover,stockoutDate,risk,orderBy,delivery,s7,s30,s90,trend,cv,conf,rawOrder,
     forecast7:d*7, unitCost:it.cost, po:rec.qty*it.cost, orderNow:rec.qty>0 && daysToPoint===0};
 }
 
@@ -1596,9 +1642,9 @@ function rpChart(M){
   g+=`<line x1="${x(past.length-.5)}" x2="${x(past.length-.5)}" y1="${PT}" y2="${PT+ih}" stroke="var(--line)" stroke-dasharray="3 4"/>
     <polyline points="${act}" fill="none" stroke="var(--blue)" stroke-width="2.4" stroke-linejoin="round"/>
     <polyline points="${fc}" fill="none" stroke="var(--amber,#D98B0B)" stroke-width="2.4" stroke-dasharray="6 5"/>
-    <text x="${x(0)}" y="${H-6}" font-size="10.5" fill="var(--muted)">${fmtShort(addDays(TODAY,-past.length+1))}</text>
+    <text x="${x(0)}" y="${H-6}" font-size="10.5" fill="var(--muted)">${fmtShort(addDays(M.anchor,-past.length+1-(ssReal(M.it.store,M.it.sku)?1:0)))}</text>
     <text x="${x(past.length)}" y="${H-6}" text-anchor="middle" font-size="10.5" fill="var(--muted)">Today</text>
-    <text x="${W-PR}" y="${H-6}" text-anchor="end" font-size="10.5" fill="var(--muted)">${fmtShort(addDays(TODAY,7))}</text>`;
+    <text x="${W-PR}" y="${H-6}" text-anchor="end" font-size="10.5" fill="var(--muted)">${fmtShort(addDays(M.anchor,7))}</text>`;
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" role="img" aria-label="Actual daily sales and forecast">${g}</svg>`;
 }
 
@@ -1607,8 +1653,15 @@ function rpBlock(n,title,body,accent){
 }
 const rpStat=(l,v,sub,col)=>`<div style="flex:1;min-width:130px"><div class="tiny muted">${l}</div><div style="font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;${col?'color:'+col:''}">${v}</div>${sub?`<div class="tiny muted">${sub}</div>`:''}</div>`;
 
+
+function ssManualPanel(it,rec){
+ return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>'+esc(it.name)+' · manual reorder</h3><label class="field"><span>Product</span><select id="rpSel">'+scopedInv().map(i=>'<option value="'+esc(i.id)+'" '+(i.id===it.id?'selected':'')+'>'+esc(i.name)+' — '+esc(storeOf(i.store).city)+'</option>').join('')+'</select></label></div><div class="panel-body"><p>Recorded completed days: <b>'+rec.historyDays+' / 14</b>. No reliable demand forecast yet.</p><div class="stat-line"><span>Stock + approved incoming</span><b>'+rec.inventoryPosition+'</b></div><div class="stat-line"><span>Manual reorder point</span><b>'+rec.reorderPoint+'</b></div><div class="stat-line"><span>Suggested order (threshold rule)</span><b>'+rec.qty+' units</b></div><p class="muted tiny">This is a stock-threshold rule, not predicted demand. Import at least 14 recent completed dates including explicit zero-sales days.</p><div class="row" style="flex-wrap:wrap"><button class="btn primary" data-act="manual-product-po" data-id="'+esc(it.id)+'">Create purchase order</button><button class="btn" onclick="importModal(\'sales\')">Import sales history</button></div></div></div>';
+}
+function ssManualExplain(it,rec){modal({title:'Manual reorder calculation',sub:esc(it.name),body:'<p>'+esc(rec.reason)+'</p><p>Stock '+it.stock+' + approved incoming '+rec.onOrder+' = '+rec.inventoryPosition+' units. Reorder point '+rec.reorderPoint+'; target '+rec.target+'. Rounded to pack size '+rec.pack+' and supplier minimum '+rec.moq+': <b>'+rec.qty+' units</b>.</p>',foot:'<button class="btn primary" onclick="importModal(\'sales\')">Import sales history</button><button class="btn" data-act="close-modal">Close</button>'});}
+
 function rpSection(it){
   const M=rpModel(it,S.rpMult); if(!M) return `<div class="notice">Not enough sales history (at least 14 days) to recommend an order for this product.</div>`;
+  if(M.rec.manual)return ssManualPanel(it,M.rec);
   const {rec,sup}=M, rc={High:'var(--rose)',Medium:'var(--amber,#D98B0B)',Low:'var(--emerald)'};
   const scen=RP_SCEN.find(x=>x[0]===S.rpMult)[1];
   const dec=DB.decisions[it.id], qty=DB.decisions[it.id+'|qty']!==undefined?DB.decisions[it.id+'|qty']:rec.qty;
@@ -1658,7 +1711,7 @@ function rpSection(it){
         <div class="stat-line" style="font-size:15px"><span><b>Recommended order</b></span><b style="color:var(--blue)">${rec.qty} units</b></div>
       </div>
       <div style="font-size:13.5px"><b>Why should I order this quantity?</b> ${story}</div>
-      <div class="tiny muted" style="margin-top:6px">Expected sales are what you are forecast to sell; the order is bigger because it also covers the delivery wait and a safety buffer. It is a guide based on demo sales data, not a guarantee.</div>
+      <div class="tiny muted" style="margin-top:6px">Expected sales are what you are forecast to sell; the order is bigger because it also covers the delivery wait and a safety buffer. The source is ${ssHistoryInfo(it.store,it.sku).source}. The recommendation is a guide, not a guarantee.</div>
     </div>
 
     <details ${sm} ${tg('rpCalc')}><summary ${sy}>Show Calculation</summary>
@@ -1834,7 +1887,7 @@ function whyCalcBody(p){
     <div class="stat-line" style="font-size:15px"><span><b>Recommended order</b></span><b style="color:var(--blue)">${o.qty} units</b></div>`;
 }
 function whyModal(id){
-  const it=DB.inventory.find(i=>i.id===id); const rec=recommend(it); if(!rec) return;
+  const it=DB.inventory.find(i=>i.id===id);if(!it)return; const rec=recommend(it); if(!rec) return;if(rec.manual){ssManualExplain(it,rec);return;}
   const p={dailyDemand:rec.dailyDemand, stock:it.stock, onOrder:rec.onOrder, lead:rec.lead,
     safetyDays:CFG.safetyDays, reviewPeriod:rec.cover, pack:rec.pack, moq:rec.moq};
   modal({wide:true,title:`Why SmartStock? — ${rec.qty} units`,sub:`${it.name} · ${it.sku} · ${storeOf(it.store).name}`,
@@ -2224,7 +2277,7 @@ function pageAnalytics(){
   const labels=[],rev=[],val=[],purch=[];
   for(let i=days-1;i>=0;i--){
     const d=addDays(TODAY,-i); labels.push(fmtShort(d));
-    let r=0; inv.forEach(it=>{r+=(salesOf(it.store,it.sku)[HISTORY_DAYS-1-i]||0)*it.price});
+    let r=0; inv.forEach(it=>{r+=(salesOf(it.store,it.sku).at(-1-i)||0)*it.price});
     rev.push(Math.round(r));
     val.push(Math.round(sum(inv.map(it=>it.stock*it.cost))*(0.9+0.2*((days-i)/days))));
     purch.push(Math.round(r*0.58*(0.8+Math.abs(Math.sin(i/3))*0.5)));
@@ -2335,7 +2388,7 @@ function pageStores(){
     const low=inv.filter(i=>statusOf(i)==='Low Stock').length;
     const out=inv.filter(i=>statusOf(i)==='Out of Stock').length;
     const series=[];
-    for(let i=29;i>=0;i--){let r=0;inv.forEach(it=>{r+=(salesOf(it.store,it.sku)[HISTORY_DAYS-1-i]||0)*it.price});series.push(r)}
+    for(let i=29;i>=0;i--){let r=0;inv.forEach(it=>{r+=(salesOf(it.store,it.sku).at(-1-i)||0)*it.price});series.push(r)}
     return {s,value,sales30,low,out,series,inv};
   });
   const maxSales=Math.max(...rows.map(r=>r.sales30));
@@ -2679,7 +2732,7 @@ function addToPO(ids){
   Object.entries(groups).forEach(([key,lines])=>{
     const [sup,store]=key.split('|');
     const id='PO-2026-'+String(++DB.seq);
-    DB.pos.unshift({id,sup,store,status:'Draft',date:TODAY,lines});
+    DB.pos.unshift({id,sup,store,status:'Draft',date:new Date(),lines});
     made.push(id);
   });
   if(!made.length){ toast('Nothing to add — no open quantities','!'); return; }
@@ -2938,7 +2991,7 @@ async function saveProduct(id){
     if(delta)ledgerAdd(it,'Stock adjustment',delta,'Product record updated');
   }else{
     const it={id:store+'-'+sku+'-'+Date.now(),name,sku,cat:category,store,sup,stock,reorder,cost,price,barcode:barcode||p?.barcode,pack:12,shelf:180,lastRestock:TODAY,expiry:addDays(TODAY,180),recent:0};
-    DB.inventory.unshift(it);DB.sales[store+'|'+sku]=DB.sales[store+'|'+sku]||[];
+    DB.inventory.unshift(it);DB.sales[store+'|'+sku]=DB.sales[store+'|'+sku]||[];ssHistoryStart(store,sku);
     ledgerAdd(it,'Opening stock',stock,'Product registered');
   }
   const addToCart=ssRegisterForPOS;ssRegisterForPOS=false;
@@ -3146,7 +3199,7 @@ const empty=t=>`<div class="ai-empty">✓ ${t}</div>`;
 const aiChips=a=>`<div class="ai-chips">${a.map(([l,v,c])=>`<div class="ai-chip"><span>${l}</span><b style="${c?'color:var('+c+')':''}">${v}</b></div>`).join('')}</div>`;
 
 function aiStats(it){
-  const h=salesOf(it.store,it.sku), a7=avg(h.slice(-7)), a14=avg(h.slice(-14)), a30=avg(h.slice(-30)), base=avg(h.slice(-30,-7));
+  const h=ssForecastHistory(it.store,it.sku), a7=avg(h.slice(-7)), a14=avg(h.slice(-14)), a30=avg(h.slice(-30)), base=avg(h.slice(-30,-7));
   return {a7,base,pred:0.5*a7+0.3*a14+0.2*a30,surge:base>0?a7/base-1:0,d3:avg(h.slice(-3)),h};
 }
 function stockoutAt(stock,pd){
@@ -3155,13 +3208,15 @@ function stockoutAt(stock,pd){
   const H=(stock-rem*hr)/hr, dys=Math.floor(H/16), r=H-dys*16;
   return new Date(new Date(TODAY.getFullYear(),TODAY.getMonth(),TODAY.getDate()+1+dys,6,0).getTime()+r*36e5);
 }
-function fmtWhen(d){
-  if(!d) return '—'; const dd=Math.round((new Date(d.getFullYear(),d.getMonth(),d.getDate())-TODAY)/dayMs);
+function fmtWhen(d,real=false){
+  if(!d) return '—';if(real){const day=ssUKDay(+d),today=ssUKDay();return day===today?'Today':day===ssDateShift(today,1)?'Tomorrow':fmtDate(ssDateLabel(day));} const dd=Math.round((new Date(d.getFullYear(),d.getMonth(),d.getDate())-TODAY)/dayMs);
   if(dd>21) return '3+ weeks'; let h=Math.round(d.getHours()+d.getMinutes()/60); const ap=h>=12?'PM':'AM'; h=h%12||12;
   return (dd<=0?'Today':dd===1?'Tomorrow':d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}))+' '+h+' '+ap;
 }
 function aiRow(it){
-  const st=aiStats(it), sp=supplier(it.sup), p=cat(it.sku), pd=Math.max(st.pred,.1);
+  const st=aiStats(it), sp=supplier(it.sup), baseP=cat(it.sku),p={...baseP,pack:it.pack||baseP.pack};
+  if(ssReal(it.store,it.sku)||st.h.length<14){const rec=recommend(it),pd=rec.manual?0:rec.dailyDemand,cover=it.stock===0?0:pd>0?it.stock/pd:Infinity;const out=it.stock===0?new Date():pd>0?new Date(Date.now()+cover*86400000):null;return {it,st,sp,p,cover,q:rec.qty,conf:rec.manual?0:st.h.length>=60?85:60,out,tgt:rec.lead+rec.cover+CFG.safetyDays,pd,base:Math.round(st.base),pred:Math.round(pd),flag:rec.qty>0,why:rec.reason,manual:rec.manual,real:true,historyDays:st.h.length};}
+  const pd=Math.max(st.pred,.1);
   const cover=it.stock/pd, tgt=sp.lead+(AI_REVIEW[it.cat]||3), onO=onOrderUnits(it.store,it.sku);
   const gap=pd*tgt-it.stock-onO; let q=gap>0?Math.ceil(gap/p.pack)*p.pack:0;
   if(q>0&&q<sp.moq) q=Math.ceil(sp.moq/p.pack)*p.pack;
@@ -3251,9 +3306,9 @@ function pageReorders(){
     return [`<div class="prod-name">${esc(r.it.name)}</div><div class="tiny muted">${cityOf(r.it.store)} · ${r.it.sku}</div><div class="why"><b>Why:</b> ${esc(r.why)}</div>`,
      `<b class="mono">${r.it.stock}</b>`,`<span class="mono">${r.base}</span>`,`<span class="mono">${r.pred}</span>${hot?` <span class="trend up">▲${Math.round(r.st.surge*100)}%</span>`:''}`,
      `<span class="mono">${r.cover<1?Math.max(1,Math.round(r.cover*16))+' hrs':r.cover.toFixed(1)+' days'}</span>`,
-     `<span class="badge ${r.cover<1?'b-out':r.cover<2?'b-low':'b-neutral'}">${fmtWhen(r.out)}</span>`,
+     `<span class="badge ${r.cover<1?'b-out':r.cover<2?'b-low':'b-neutral'}">${fmtWhen(r.out,r.real)}</span>`,
      `<b class="mono" style="font-size:15px">${q}</b><div class="tiny muted">${money(q*r.it.cost)}${q%r.p.pack?'':' · '+q/r.p.pack+' × '+r.p.pack+'pk'}</div>${DB.ai.q[id]!==undefined?'<div class="tiny" style="color:var(--blue)">edited</div>':''}`,
-     esc(r.sp.name),`<div class="conf"><i style="width:${r.conf}%"></i></div><b class="tiny">${r.conf}%</b>`,
+     esc(r.sp.name),r.manual?'Not enough history':r.real?(r.historyDays>=60?'60+ days':'Limited history'):`<div class="conf"><i style="width:${r.conf}%"></i></div><b class="tiny">${r.conf}% (heuristic)</b>`,
      r.approved?`<span class="badge b-healthy">Approved</span><div class="tiny muted mono" style="margin-top:4px">${r.approved.po}</div>`:
      `<div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm primary" data-ai="approve" data-id="${id}">Approve Order</button><button class="btn sm" data-ai="explain" data-id="${id}">Why?</button><button class="btn sm" data-ai="edit" data-id="${id}">Edit Quantity</button><button class="btn sm ghost" data-ai="ignore" data-id="${id}">Ignore</button></div>`];}),'reorder'):empty('No reorders needed — every line has enough cover.')}</div>`+
   demoNote('Recommendations use a weighted 7/14/30-day demand forecast, supplier lead time and a category-specific cover target. Confidence reflects demand volatility. Simulated output.');
@@ -3467,7 +3522,7 @@ const eCode=it=>it.barcode||barcodeOf(cat(it.sku)||{sku:it.sku});
 function eApply(s,sign){ // sign +1 sale, -1 reversal
   s.lines.forEach(l=>{const it=eInv(s.store,l.sku);if(!it)return;
     it.stock-=sign*l.qty;
-    const ser=DB.sales[s.store+'|'+l.sku];if(ser){if(!ser.length)ser.push(0);ser[ser.length-1]=Math.max(0,ser[ser.length-1]+sign*l.qty);}
+    // Receipt timestamp is authoritative; do not mutate a synthetic history slot.
     ledgerAdd(it,sign>0?'Sale':'Refund',-sign*l.qty,(sign>0?'POS sale ':'POS void ')+s.id,s.id);});
 }
 const SS_STATE_KEY='smartstock_device_v1';
@@ -3493,7 +3548,7 @@ async function eInit(){
  try{
   const local=await ssReadLocal();let raw=local.raw;
   if(!raw){try{raw=localStorage.getItem(SS_STATE_KEY);}catch(e){}}
-  ssRestore(raw);E.sales=local.receipts;
+  ssRestore(raw);E.sales=local.receipts;ssEnsureCatalogue();
   E.sales.sort((a,b)=>a.ts-b.ts).forEach(s=>{
    const previous=ssApplied[s.id]===true,active=!s.voided;
    if(previous!==active)eApply(s,active?1:-1);
@@ -3663,7 +3718,7 @@ function hourWeights(prior){
   return sum(w)>=50?w:w.map((_,h)=>h>=OPEN.from&&h<OPEN.to?1:0);
 }
 function dayShare(w,now){const h=now.getHours();let a=0;for(let i=0;i<h;i++)a+=w[i];a+=w[h]*now.getMinutes()/60;return clamp(a/sum(w),.15,1)}
-const normalDaily=it=>avg(salesOf(it.store,it.sku).slice(-15,-1)); // prior 14 days of recorded sales; last slot excluded because EPOS writes into it
+const normalDaily=it=>avg(ssForecastHistory(it.store,it.sku).slice(-14)); // prior 14 days of recorded sales; last slot excluded because EPOS writes into it
 function itemRows(D){
   const share=dayShare(hourWeights(D.prior),D.now),by={},first=D.today.length?D.today[0].ts:D.now.getTime(),
     hrs=Math.max(1,(D.now.getTime()-first)/36e5);
@@ -3800,15 +3855,15 @@ function todayRed(r){
   const head=it.stock<=0 ? `<b>${esc(it.name)}</b> is out of stock.`
     : surge>=15 ? `<b>${esc(it.name)}</b> is selling <b>${surge}% faster</b> than its normal rate.`
     : `<b>${esc(it.name)}</b> is running low.`;
-  const when=it.stock<=0?'Now':dayWord(r.out);
+  const when=it.stock<=0?'Now':r.real?fmtWhen(r.out,true):dayWord(r.out);
   if(r.approved){
-    const arr=addDays(TODAY,r.sp.lead).toLocaleDateString('en-GB',{weekday:'long'});
+    const po=DB.pos.find(p=>p.id===r.approved.po),arr=fmtDate(po?.eta?new Date(po.eta):addDays(po?.date||new Date(),r.sp.lead));
     return `<div class="tday-card done"><div class="tday-top"><span class="tday-dot">✓</span><div class="tday-head">${head}${loc(it)}</div></div>
       <div class="tday-ok">Ordered ${r.approved.qty} units from ${esc(r.sp.name)} · arrives ${arr} · <span class="mono">${r.approved.po}</span></div></div>`; }
   return `<div class="tday-card red"><div class="tday-top"><span class="tday-dot">!</span><div class="tday-head">${head}${loc(it)}</div></div>
     <div class="tday-facts">
       <div><span>Current stock</span><b>${it.stock}</b></div>
-      <div><span>Expected sales, next 3 days</span><b>${pd3}</b></div>
+      <div><span>Expected sales, next 3 days</span><b>${r.manual?'Need history':pd3}</b></div>
       <div><span>Will run out</span><b class="${when==='Now'||when==='Today'||when==='Tomorrow'?'hot':''}">${when}</b></div>
     </div>
     <div class="tday-rec"><span>Recommendation</span><b>Order ${q} units</b>${q?` <small>· ${money(q*it.cost)} from ${esc(r.sp.name)}</small>`:''}</div>
@@ -3900,7 +3955,7 @@ document.addEventListener('click',e=>{
 const dayTxt=c=>c<1?'under 1 day':c.toFixed(1)+' days';
 function explainModal(id){
   const it=DB.inventory.find(x=>x.id===id); if(!it) return;
-  const r=aiRow(it), st=r.st, a14=avg(st.h.slice(-14)), a30=avg(st.h.slice(-30)), onO=onOrderUnits(it.store,it.sku), q=DB.ai.q[id]!==undefined?DB.ai.q[id]:r.q, ok=DB.ai.ok[id];
+  const r=aiRow(it);if(r.manual){ssManualExplain(it,recommend(it));return;}const st=r.st, a14=avg(st.h.slice(-14)), a30=avg(st.h.slice(-30)), onO=onOrderUnits(it.store,it.sku), q=DB.ai.q[id]!==undefined?DB.ai.q[id]:r.q, ok=DB.ai.ok[id];
   const gap=Math.max(0,Math.ceil(r.pd*r.tgt-it.stock-onO)), row=(l,v,n)=>`<tr><td>${l}</td><td><b class="mono">${v}</b></td><td class="tiny muted">${n}</td></tr>`;
   modal({wide:true,title:'Why this recommendation?',sub:`${esc(it.name)} · ${esc(storeOf(it.store).name)} · ${esc(r.sp.name)}`,
    body:`<div class="tw"><table class="aitbl"><tbody>
@@ -3908,7 +3963,7 @@ function explainModal(id){
     ${row('Sales per day',st.a7.toFixed(1),`last 7 days · normal rate ${st.base.toFixed(1)}/day${st.surge>=.15?` · <b>${Math.round(st.surge*100)}% faster</b>`:''}`)}
     ${row('Predicted demand',r.pd.toFixed(1)+' / day',`0.5×${st.a7.toFixed(1)} (7d) + 0.3×${a14.toFixed(1)} (14d) + 0.2×${a30.toFixed(1)} (30d)`)}
     ${row('Stock cover',dayTxt(r.cover),`${it.stock} ÷ ${r.pd.toFixed(1)} per day · supplier lead time ${r.sp.lead} day${r.sp.lead>1?'s':''}`)}
-    ${row('Estimated stockout',it.stock<=0?'Now':fmtWhen(r.out),r.cover<r.sp.lead?'Runs out before a new order could arrive':'Stock lasts past the lead time')}
+    ${row('Estimated stockout',it.stock<=0?'Now':fmtWhen(r.out,r.real),r.cover<r.sp.lead?'Runs out before a new order could arrive':'Stock lasts past the lead time')}
     ${row('Recommended quantity',q+' units',r.q?`target ${r.tgt} days × ${r.pd.toFixed(1)} = ${Math.ceil(r.pd*r.tgt)}, minus stock ${it.stock}${onO?` and ${onO} on order`:''} = ${gap}; rounded to packs of ${r.p.pack}, supplier minimum ${r.sp.moq}`:'Stock already covers the target period')}
     ${row('Confidence',r.conf+'%','Lower when daily sales are erratic or recently spiking')}
    </tbody></table></div><p class="tiny muted" style="margin:12px 0 0">Simple weighted-average forecast, shown in full so you can check it. You approve every order; nothing is sent to a real supplier.</p>`,
@@ -3921,7 +3976,7 @@ function alertActs(a){
   return (r?`<button class="btn sm primary" data-ai="approve" data-id="${id}">Order ${recQty(r)} now</button>`:`<button class="btn sm primary" data-nav="reorders">Review reorder</button>`)+`<button class="btn sm" data-ai="explain" data-id="${id}">Why?</button>`;
 }
 function flowStrip(){
-  const inv=scopedInv(), R=aiRecs(), P=R.filter(r=>!r.approved), sold=sum(inv.map(i=>salesOf(i.store,i.sku).slice(-1)[0]||0));
+  const inv=scopedInv(), R=aiRecs(), P=R.filter(r=>!r.approved), sold=sum(E.sales.filter(r=>!r.voided&&ssUKDay(r.ts)===ssUKDay()&&(S.store==='ALL'||r.store===S.store)).flatMap(r=>r.lines.map(l=>l.qty)));
   const poN=DB.pos.filter(p=>OPEN_PO_STATUSES.includes(p.status)&&(S.store==='ALL'||p.store===S.store)).length;
   const st=[['Sales',sold+' units today','pos'],['Inventory',num(sum(inv.map(i=>i.stock)))+' units','inventory'],['AI forecast',inv.length+' products','forecasting'],
     ['At risk',P.length+' stockout · '+expRows().filter(r=>r.risk==='High').length+' expiry','expiry'],['Reorders',P.length+' to approve','reorders'],['Alerts',aiAlerts().length+' active','alerts'],['Purchase orders',poN+' open','orders']];
@@ -4009,7 +4064,7 @@ async function ssCloudRestore(){
   if(!confirm('Replace this device’s inventory and receipts with the SQL version? Export your local backup first. Unsynced data may be lost.'))return;
   ssBackup();ssBusy=true;
   const raw=JSON.stringify(remote.snapshot);await ssQueue;await ssLocalWrite(raw,null,remote.receipts);
-  ssRestore(raw);E.sales=remote.receipts;E.cart=[];E.q='';ssLastSaved=ssQueued=raw;ssSetRev(remote.revision);ssCloudLast=ssCloudData();ssCloudBlocked=false;ssCloudNeedsSync=false;
+  ssRestore(raw);E.sales=remote.receipts;ssEnsureCatalogue();E.cart=[];E.q='';ssLastSaved=ssQueued=raw;ssSetRev(remote.revision);ssCloudLast=ssCloudData();ssCloudBlocked=false;ssCloudNeedsSync=false;
   ssCloudStatus('SQL synced');closeModal();renderNav();go('today');toast('Cloud workspace restored');
  }catch(e){ssCloudStatus('Restore failed · check backup');ssCloudMsg(e.message);}finally{ssBusy=false;}
 }
