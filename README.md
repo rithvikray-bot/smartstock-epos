@@ -53,7 +53,7 @@ git push -u origin main
 
 ## Prototype limitations
 
-The supplied application is preserved without changes. It generates demo inventory and sales history; EPOS transactions are stored in browser IndexedDB and some replenishment preferences in localStorage. Other application state may reset on reload. No server-side database, production authentication, external POS integration or payment gateway is included. Forecasts and ordering recommendations are deterministic calculations rather than a hosted AI model. Do not use this prototype as the sole system of record for real sales or sensitive customer data.
+The supplied application is preserved without changes. It generates demo inventory and sales history; EPOS transactions are stored in browser IndexedDB and some replenishment preferences in localStorage. The application now also saves a device-local state snapshot. No server-side database, production authentication, external POS integration or payment gateway is included. Forecasts and ordering recommendations are deterministic calculations rather than a hosted AI model. Do not use this prototype as the sole system of record for real sales or sensitive customer data.
 
 No software license has been added; the project owner can choose one before publishing.
 
@@ -66,8 +66,14 @@ Import this GitHub repository into Vercel using the Other framework preset, repo
 3. Disconnect from the network, reload normally and verify that the application opens.
 4. Complete a test sale, reload and verify it appears in Sales History.
 
-The service worker caches the single-file app and falls back to it when navigation cannot reach the server. It attempts to refresh the cached HTML whenever online. External fonts may fall back to system fonts. Completed sales are stored locally in IndexedDB. Other inventory and purchasing changes are not guaranteed to persist after reload; browser storage can be cleared or evicted. No cross-device synchronization, production authentication or remote backup is provided. Offline functionality requires HTTPS or localhost and an initial successful visit. Use one stable production URL for device-local storage.
+The service worker caches the single-file app and falls back to it when navigation cannot reach the server. It attempts to refresh the cached HTML whenever online. External fonts may fall back to system fonts. Completed sales are stored locally in IndexedDB. The device snapshot now preserves product catalogue, inventory and related application state across normal reloads. Sales receipts remain in IndexedDB. Browser storage can be cleared or evicted; use one tab and one stable URL. This is not an audited production POS database. No cross-device synchronization, production authentication or remote backup is provided. Offline functionality requires HTTPS or localhost and an initial successful visit. Use one stable production URL for device-local storage.
 
 ## AI-assisted development
 
 Use the connected GitHub repository with ChatGPT or a coding agent. Review `AGENTS.md` before making changes. When Vercel is linked to this repo, production-branch commits can trigger production redeployments; use preview branches for larger changes.
+
+## Scanner and thermal receipt setup
+
+- Point of Sale > Scanner input: pair or connect a USB/Bluetooth HID keyboard scanner and configure Enter as the suffix. A matching barcode adds one item to the cart. Unknown barcodes open registration; enter the product name, cost, sale price, stock and SKU. Barcodes retain leading zeros. Use Camera scan on supported browsers with camera permission, or type the code manually.
+- After checkout, choose 58 mm or 80 mm and Print receipt. Select the installed thermal printer and matching paper size in the browser/OS print dialog. No silent printing, raw ESC/POS protocol, cash-drawer trigger, card payment integration, or vendor-specific Bluetooth SDK is implemented.
+- For offline use, visit the same production URL online once, then confirm offline access. Products and receipts are device-local; hardware compatibility and browser-offline end-to-end testing must be verified on the actual till.
