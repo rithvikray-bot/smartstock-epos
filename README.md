@@ -56,3 +56,18 @@ git push -u origin main
 The supplied application is preserved without changes. It generates demo inventory and sales history; EPOS transactions are stored in browser IndexedDB and some replenishment preferences in localStorage. Other application state may reset on reload. No server-side database, production authentication, external POS integration or payment gateway is included. Forecasts and ordering recommendations are deterministic calculations rather than a hosted AI model. Do not use this prototype as the sole system of record for real sales or sensitive customer data.
 
 No software license has been added; the project owner can choose one before publishing.
+
+## Vercel deployment and offline use
+
+Import this GitHub repository into Vercel using the Other framework preset, repository root, no build command and output directory `.`. The included `vercel.json` configures static hosting. Use the public production domain, not a changing preview URL.
+
+1. Open the production URL while connected to the internet.
+2. Wait for the "Offline ready" indicator.
+3. Disconnect from the network, reload normally and verify that the application opens.
+4. Complete a test sale, reload and verify it appears in Sales History.
+
+The service worker caches the single-file app and falls back to it when navigation cannot reach the server. It attempts to refresh the cached HTML whenever online. External fonts may fall back to system fonts. Completed sales are stored locally in IndexedDB. Other inventory and purchasing changes are not guaranteed to persist after reload; browser storage can be cleared or evicted. No cross-device synchronization, production authentication or remote backup is provided. Offline functionality requires HTTPS or localhost and an initial successful visit. Use one stable production URL for device-local storage.
+
+## AI-assisted development
+
+Use the connected GitHub repository with ChatGPT or a coding agent. Review `AGENTS.md` before making changes. When Vercel is linked to this repo, production-branch commits can trigger production redeployments; use preview branches for larger changes.
