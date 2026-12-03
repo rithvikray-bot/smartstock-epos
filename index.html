@@ -4409,11 +4409,11 @@ async function ssCloudRestore(){
  ssCloudKey=k;ssCloudBlocked=true;ssCloudSending=true;const epoch=++ssCloudEpoch;ssCloudStatus('Checking shared workspace…');
  try{
   await ssQueue;const expected=ssCloudData(),remote=await ssCloudRequest();if(epoch!==ssCloudEpoch)return;
-  if(!remote.snapshot){ssCloudMsg('Cloud is empty. Connect on your main till first.');return;}
+  if(!remote.snapshot){ssCloudStatus('Cloud empty · initialize first');ssCloudMsg('No shared records yet. On your main device, select Connect / sync now and confirm initialization. Then use Join existing workspace here.');return;}
   const hasData=DB.inventory.length||E.sales.length;
-  if(!confirm(hasData?'Replace this device’s local records with shared records? Back up first. Unsynced local changes will not be merged.':'Join the shared workspace on this device?'))return;
+  if(!confirm(hasData?'Replace this device’s local records with shared records? Back up first. Unsynced local changes will not be merged.':'Join the shared workspace on this device?')){ssCloudStatus('Join cancelled · local saved');ssCloudMsg('No local records changed. Select Join existing workspace to try again.');return;}
   if(hasData)ssBackup();
-  if(!await ssCloudApply(remote,expected,epoch,true)){ssCloudMsg('Local data changed during join. Review and retry.');return;}
+  if(!await ssCloudApply(remote,expected,epoch,true)){ssCloudStatus('Join paused · local saved');ssCloudMsg('Local data changed during join. Review and retry.');return;}
   ssRememberSession();ssCloudBlocked=false;toast('Shared workspace joined');
  }catch(e){ssCloudError(e);}finally{ssCloudSending=false;}
 }
