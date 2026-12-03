@@ -16,3 +16,8 @@ function icon(n){
  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',zlib.deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
 }
 for(const n of [192,512])fs.writeFileSync('public/icon-'+n+'.png',icon(n));
+
+// Ship the barcode decoder and license locally, so scanning does not need a CDN.
+const zxingRoot=require('node:path').dirname(require.resolve('@zxing/library/package.json'));
+fs.copyFileSync(zxingRoot+'/umd/index.min.js','public/zxing.min.js');
+fs.copyFileSync(zxingRoot+'/LICENSE','public/zxing-LICENSE.txt');
