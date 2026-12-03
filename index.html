@@ -3997,14 +3997,14 @@ async function eVoid(id){
   ssBusy=true;const saved=await ssCommitReceipt({...s,voided:true},-1);ssBusy=false;if(!saved)return;s.voided=true;ssScheduleCloud();renderNav();render();toast('Sale voided, stock returned');
 }
 function pageSalesHist(){
-  const q=E.hq.toLowerCase(),rows=[...E.sales].reverse().filter(s=>!q||s.id.toLowerCase().includes(q)||s.lines.some(l=>l.name.toLowerCase().includes(q)));
+  const q=E.hq.toLowerCase(),rows=[...E.sales].sort((a,b)=>b.ts-a.ts).filter(s=>!q||s.id.toLowerCase().includes(q)||s.lines.some(l=>l.name.toLowerCase().includes(q)));
   const live=E.sales.filter(s=>!s.voided);
-  return pageHead('Sales History','Receipts saved locally; connect the SQL database to sync and view daily totals.',`<button class="btn primary" onclick="ssDailyReport()">Daily sales report</button><button class="btn" onclick="ssCloudModal()">SQL sync</button>`)+`
+  return pageHead('Sales History','Device receipts · use View cloud sales to check the server directly.',`<button class="btn primary" onclick="ssViewCloudSales()">View cloud sales</button><button class="btn" onclick="ssDailyReport()">Daily sales report</button><button class="btn" onclick="ssCloudModal()">Shared workspace</button>`)+`
   <div class="card" style="padding:16px"><p><b>${live.length}</b> sales · <b>${money(sum(live.map(s=>s.total)))}</b> revenue · <b>${money(sum(live.map(s=>sum(s.lines.map(l=>(l.price*(1-l.disc/100)-l.cost)*l.qty))-s.cd)))}</b> gross profit</p>
    <input placeholder="Search receipt or product" value="${esc(E.hq)}" onchange="E.hq=this.value;render()" style="margin-bottom:10px">
-   <table style="width:100%"><thead><tr><th align="left">Receipt</th><th align="left">Time</th><th align="left">Store</th><th align="left">Items</th><th>Pay</th><th align="right">Total</th><th></th></tr></thead><tbody>
+   <div class="tw"><table style="width:100%"><thead><tr><th align="left">Receipt</th><th align="left">Time</th><th align="left">Store</th><th align="left">Items</th><th>Pay</th><th align="right">Total</th><th></th></tr></thead><tbody>
    ${rows.map(s=>`<tr style="${s.voided?'opacity:.5;text-decoration:line-through':''}"><td>${s.id}</td><td>${new Date(s.ts).toLocaleString('en-GB')}</td><td>${esc(storeOf(s.store).name)}</td><td>${sum(s.lines.map(l=>l.qty))}</td><td align="center">${s.method}</td><td align="right">${money(s.total)}</td>
-   <td><button class="btn sm" onclick="receiptModal('${s.id}')">View</button> ${s.voided?'':`<button class="btn sm" onclick="eVoid('${s.id}')">Void</button>`}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">No sales yet.</td></tr>'}</tbody></table></div>`;
+   <td><button class="btn sm" onclick="receiptModal('${s.id}')">View</button> ${s.voided?'':`<button class="btn sm" onclick="eVoid('${s.id}')">Void</button>`}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">No device receipts yet. Check View cloud sales.</td></tr>'}</tbody></table></div></div>`;
 }
 /* ============================================================
    OWNER DASHBOARD — every number is derived from E.sales (EPOS receipts
@@ -4200,8 +4200,9 @@ function todayGreen(g){
     <div class="tday-facts slim"><div><span>Stock</span><b>${it.stock}</b></div><div><span>Expected demand, 3 days</span><b>${g.pd3}</b></div></div>
     <div class="tday-ok">No order required</div></div>`;
 }
+function ssHomeSales(){const day=ssUKDay(),receipts=E.sales.filter(s=>!s.voided&&ssUKDay(s.ts)===day&&(S.store==='ALL'||s.store===S.store));return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Today’s recorded sales</h3><div class="sub">UK trading date · '+esc(day)+' · device receipts</div></div><button class="btn sm" data-nav="saleshist">Sales history</button></div><div class="panel-body"><div class="row" style="flex-wrap:wrap;gap:12px"><div><div class="muted tiny">Revenue</div><b style="font-size:22px">'+money(sum(receipts.map(s=>s.total)))+'</b></div><div><div class="muted tiny">Transactions</div><b style="font-size:22px">'+receipts.length+'</b></div><button class="btn" onclick="ssViewCloudSales()">View cloud sales</button></div></div></div>';}
 function pageToday(){
-  if(DB.clean&&!DB.inventory.length)return pageHead('Welcome to SmartStock','Your real workspace starts at zero.')+'<div class="panel"><div class="panel-body"><h3>Add your first product</h3><p>0 products · 0 stock · 0 demo sales</p><div class="row" style="flex-wrap:wrap"><button class="btn primary" data-act="add-product">Add product</button><button class="btn" data-act="import-csv">Import inventory CSV</button></div></div></div>';
+  if(DB.clean&&!DB.inventory.length)return pageHead('Welcome to SmartStock','Your real workspace starts at zero.')+ssHomeSales()+'<div class="panel"><div class="panel-body"><h3>Add your first product</h3><p>0 products · 0 stock · 0 demo sales</p><div class="row" style="flex-wrap:wrap"><button class="btn primary" data-act="add-product">Add product</button><button class="btn" data-act="import-csv">Import inventory CSV</button></div></div></div>';
   const D=todayData(), h=DB.clean?new Date().getHours():AI_NOW.getHours();
   const pend=D.reds.filter(r=>!r.approved), done=D.reds.length-pend.length;
   const val=sum(pend.map(r=>recQty(r)*r.it.cost));
@@ -4214,7 +4215,7 @@ function pageToday(){
   return pageHead(`Good ${h<12?'morning':h<17?'afternoon':'evening'}`,
       `${(DB.clean?new Date():TODAY).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})} · ${S.store==='ALL'?'all stores':storeOf(S.store).name}`,
       `<button class="btn" data-nav="overview">Sales &amp; reports</button>`)+
-  `${flowStrip()}<div class="tday-sum">${sum1}</div>
+  `${ssHomeSales()}${flowStrip()}<div class="tday-sum">${sum1}</div>
    <section class="tday-sec"><div class="tday-h red"><span>🔴</span><h2>Action required</h2><em>${pend.length}</em>
       ${pend.length>1?`<button class="btn sm primary" data-ai="approve-all">Order all ${pend.length} · ${money(val)}</button>`:''}</div>
      ${D.reds.length?RV.map(todayRed).join(''):`<div class="tday-none">✓ Nothing is about to run out.</div>`}
@@ -4418,11 +4419,24 @@ async function ssCloudRestore(){
  }catch(e){ssCloudError(e);}finally{ssCloudSending=false;}
 }
 
+
+async function ssViewCloudSales(){
+ if(!navigator.onLine){toast('Cloud sales require internet. Device sales history is available offline.','err');return;}
+ if(!ssCloudKey){ssCloudModal();ssCloudMsg('Connect with your store access key, then open View cloud sales.');return;}
+ modal({wide:true,title:'Cloud sales',sub:'Read-only live PostgreSQL records (all stores)',body:'<p id="ssCloudSalesResults">Reading cloud sales…</p>',foot:'<button class="btn" onclick="ssViewCloudSales()">Refresh</button><button class="btn" data-act="close-modal">Close</button>'});
+ const target=$('#ssCloudSalesResults');
+ try{
+  const remote=await ssCloudRequest();if(!target?.isConnected)return;
+  const sales=Array.isArray(remote.receipts)?remote.receipts:[],live=sales.filter(s=>!s.voided),sorted=[...sales].sort((a,b)=>b.ts-a.ts),localIds=new Set(E.sales.map(s=>s.id)),missing=sales.filter(s=>!localIds.has(s.id)).length;
+  target.outerHTML='<div id="ssCloudSalesResults"><div class="notice"><b>'+live.length+' completed sales · '+money(sum(live.map(s=>s.total)))+' revenue</b><br>Cloud revision '+esc(remote.revision)+' · '+missing+' cloud receipts not yet on this device.</div><p class="tiny muted">This view reads the server directly. It never replaces local inventory or receipts. To download shared records, use Shared workspace. Back up unsynced records before joining.</p><div class="tw"><table><thead><tr><th>Trading date</th><th>Receipt</th><th>Store</th><th>Items</th><th>Payment</th><th>Total</th></tr></thead><tbody>'+sorted.slice(0,100).map(s=>'<tr style="'+(s.voided?'opacity:.55;text-decoration:line-through':'')+'"><td>'+esc(ssUKDay(s.ts))+'</td><td>'+esc(s.id)+'</td><td>'+esc(storeOf(s.store)?.name||s.store)+'</td><td>'+sum(s.lines.map(l=>l.qty))+'</td><td>'+esc(s.method)+(s.voided?' (voided)':'')+'</td><td>'+money(s.total)+'</td></tr>').join('')+'</tbody></table></div>'+(sales.length>100?'<p class="tiny muted">Latest 100 receipts shown; totals include all cloud receipts.</p>':'')+(!sales.length?'<p>No cloud receipts yet.</p>':'')+'</div>';
+ }catch(e){if(target?.isConnected)target.textContent='Cloud read failed: '+e.message;}
+}
+
 async function ssDailyReport(){
  const local={};const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'});
  for(const s of E.sales){const parts=fmt.formatToParts(new Date(s.ts));const date=['year','month','day'].map(p=>parts.find(x=>x.type===p).value).join('-'),key=date+'|'+s.store;const row=local[key]||(local[key]={sale_date:date,store_id:s.store,transactions:0,revenue_pence:0,voids:0});if(s.voided)row.voids++;else{row.transactions++;row.revenue_pence+=Math.round(s.total*100);}}
  let rows=Object.values(local),source='Device receipts (including pending sync)';
- if(ssCloudKey&&!ssCloudBlocked&&navigator.onLine&&!ssCloudSending&&ssCloudLast===ssCloudData()){try{const j=await ssCloudRequest('GET',null,'daily');rows=j.days;source='PostgreSQL receipts';}catch(e){}}
+ if(ssCloudKey&&navigator.onLine){try{const j=await ssCloudRequest('GET',null,'daily');rows=j.days;source='PostgreSQL receipts (cloud only; unsynced local sales excluded)';}catch(e){source='Device receipts (cloud unavailable)';}}
  rows.sort((a,b)=>b.sale_date.localeCompare(a.sale_date)||a.store_id.localeCompare(b.store_id));
  modal({wide:true,title:'Daily sales report',sub:source+' · UK trading dates · excludes voided sales',body:'<div class="tw"><table><thead><tr><th>Date</th><th>Store</th><th>Sales</th><th>Revenue</th><th>Voids</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.sale_date)+'</td><td>'+esc(storeOf(r.store_id)?.name||r.store_id)+'</td><td>'+r.transactions+'</td><td>'+money(Number(r.revenue_pence)/100)+'</td><td>'+r.voids+'</td></tr>').join('')+'</tbody></table></div>'+(rows.length?'':'<p>No completed receipts yet.</p>')});
 }
