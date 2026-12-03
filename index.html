@@ -1407,7 +1407,7 @@ function pageInventory(){
   const rows=filteredInv();
   return `
   ${pageHead('Inventory management','Search, filter and maintain product records across your stores.',`
-    <button class="btn" data-act="import-csv">Import CSV</button>
+    <button class="btn" data-act="import-csv">Import products / sales CSV</button>
     <button class="btn" data-act="export" data-what="inventory">Export</button>
     <button class="btn primary" data-act="scan">📷 Scan / receive stock</button>
     <button class="btn primary" data-act="add-product">Add product</button>`)}
@@ -1768,7 +1768,7 @@ function pageReplenishment(){
   const approved=list.filter(x=>DB.decisions[x.it.id]==='approved').length;
   return `
   ${pageHead('Smart replenishment','Review inventory recommendations before your next purchase.',`
-    <button class="btn" data-act="export" data-what="replenishment">Export CSV</button>
+    <button class="btn" onclick="importModal(\'sales\')">Import sales history</button><button class="btn" data-act="export" data-what="replenishment">Export CSV</button>
     <button class="btn" data-act="next-order-pdf" ${list.length?'':'disabled'}>Download next order (PDF)</button>
     <button class="btn primary" data-act="build-po-all" ${list.length?'':'disabled'}>Build purchase orders</button>`)}
   <div class="kpis" style="margin-bottom:16px">
@@ -2999,51 +2999,125 @@ async function saveProduct(id){
   if(addToCart&&stock>0){E.q='';eAdd(sku);ssFocusScan();}
   else if(addToCart)toast('Product saved, but opening stock is zero. Receive stock before selling.','err');
 }
-function importModal(){
-  modal({title:'Import inventory CSV',sub:'The file structure is checked before anything is imported',
-    body:`<p class="muted" style="margin-top:0">Paste or upload a CSV export from your stock system. The first row must be a header containing these columns:</p>
-      <div class="why mono tiny" style="margin-bottom:14px">sku,name,category,store_id,current_stock,reorder_point,supplier_id,unit_cost</div>
-      <label class="field"><span>CSV content</span><textarea id="csvIn" rows="6" placeholder="sku,name,category,store_id,current_stock,reorder_point,supplier_id,unit_cost
-DRK-0110,Coca-Cola 500ml,Drinks,ST-01,96,48,SUP-01,0.62"></textarea></label>
-      <div id="csvResult" style="margin-top:14px"></div>`,
-    foot:`<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="validate-csv">Validate and import</button>`});
+
+/* CSV ingestion is validated completely before any device records are modified. */
+const SS_PRODUCT_COLUMNS=['sku','name','category','store_id','current_stock','reorder_point','supplier_id','unit_cost','selling_price','barcode','pack_size'];
+const SS_SALES_COLUMNS=['date','sku','store_id','quantity_sold'];
+let ssImportKind='products';
+function ssParseCsv(input){
+ const text=String(input||'').replace(/^\uFEFF/,'');
+ if(text.length>2500000)throw Error('CSV is larger than 2.5 MB. Split it into smaller files.');
+ const rows=[];let row=[],field='',quoted=false,closed=false;
+ const cell=()=>{row.push(field.trim());field='';closed=false;};
+ const end=()=>{cell();if(row.some(v=>v!==''))rows.push(row);row=[];if(rows.length>20001)throw Error('Limit each CSV to 20,000 data rows.');};
+ for(let i=0;i<text.length;i++){
+  const c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;continue;}
+  if(c===','){cell();continue;}if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;end();continue;}
+  if(c==='"'){if(field.trim()||closed)throw Error('Unexpected quote in CSV. Quote fields that contain commas.');field='';quoted=true;continue;}
+  if(closed){if(c===' '||c==='\t')continue;throw Error('Unexpected text after quoted CSV field.');}
+  field+=c;
+ }
+ if(quoted)throw Error('Unclosed quoted CSV field.');
+ if(field||row.length||closed)end();
+ if(rows.length<2)throw Error('Include a header and at least one data row.');
+ const header=rows.shift().map(x=>x.toLowerCase());
+ if(new Set(header).size!==header.length||header.some(x=>!x||! /^[a-z0-9_]+$/.test(x)))throw Error('Header names must be unique and use letters, numbers or underscores.');
+ return {header,rows:rows.map((cells,i)=>{if(cells.length!==header.length)throw Error('Row '+(i+2)+': column count does not match header.');return Object.fromEntries(header.map((name,j)=>[name,cells[j]]));})};
 }
-function validateCsv(){
-  const txt=$('#csvIn').value.trim(), out=$('#csvResult');
-  const need=['sku','name','category','store_id','current_stock','reorder_point','supplier_id','unit_cost'];
-  if(!txt){ out.innerHTML=`<div class="notice" style="border-color:var(--rose);color:var(--rose)">The file is empty. Paste at least a header row and one product row.</div>`; return; }
-  const lines=txt.split(/\r?\n/).filter(Boolean);
-  const header=lines[0].split(',').map(s=>s.trim().toLowerCase());
-  const missing=need.filter(c=>!header.includes(c));
-  if(missing.length){ out.innerHTML=`<div class="notice" style="border-color:var(--rose);color:var(--rose)">
-    Missing required column${missing.length>1?'s':''}: <b>${missing.join(', ')}</b>. Fix the header row and try again.</div>`; return; }
-  if(lines.length<2){ out.innerHTML=`<div class="notice" style="border-color:var(--amber);color:var(--amber)">Header looks right, but there are no product rows to import.</div>`; return; }
-  let added=0,skipped=0;
-  lines.slice(1).forEach(line=>{
-    const cells=line.split(',').map(s=>s.trim());
-    const row={}; header.forEach((h,i)=>row[h]=cells[i]);
-    if(!row.sku||!row.name||!storeOf(row.store_id)){ skipped++; return; }
-    const existing=DB.inventory.find(i=>i.sku===row.sku&&i.store===row.store_id);
-    if(existing){ existing.stock=+row.current_stock||existing.stock; existing.reorder=+row.reorder_point||existing.reorder; }
-    else{
-      DB.inventory.unshift({id:row.store_id+'-'+row.sku+'-'+Date.now()+added,sku:row.sku,name:row.name,
-        cat:row.category||'Ambient',store:row.store_id,sup:row.supplier_id||'SUP-01',
-        stock:+row.current_stock||0,reorder:+row.reorder_point||0,cost:+row.unit_cost||0,price:(+row.unit_cost||0)*2,
-        pack:12,shelf:180,lastRestock:TODAY,expiry:addDays(TODAY,180),recent:0});
-      DB.sales[row.store_id+'|'+row.sku]=DB.sales[row.store_id+'|'+row.sku]||[];
-    }
-    added++;
-  });
-  out.innerHTML=`<div class="notice" style="border-color:var(--emerald);color:var(--emerald)">
-    Header validated. ${added} row${added===1?'':'s'} imported${skipped?`, ${skipped} skipped (unknown store or missing SKU)`:''}.</div>`;
-  setTimeout(()=>{closeModal();renderNav();render();toast(`${added} rows imported into the demo workspace`)},1100);
+function ssCsvNumber(value,label,integer=false,min=0){
+ if(typeof value!=='string'||!/^\d+(?:\.\d+)?$/.test(value))throw Error(label+' must be a non-negative number.');
+ const n=Number(value);if(!Number.isFinite(n)||n<min||n>10000000||(integer&&!Number.isSafeInteger(n)))throw Error('Invalid '+label+'.');return n;
 }
+function ssValidDate(s){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;}
+function ssValidateCsv(text,kind){
+ const {header,rows}=ssParseCsv(text),needed=kind==='sales'?SS_SALES_COLUMNS:SS_PRODUCT_COLUMNS.slice(0,8);
+ const missing=needed.filter(c=>!header.includes(c));if(missing.length)throw Error('Missing required columns: '+missing.join(', '));
+ const keys=new Set(),skuBarcodes=new Map(),barcodeOwners=new Map();
+ for(const p of CATALOGUE){const code=String(p.barcode||'');if(code){barcodeOwners.set(code,p.sku);skuBarcodes.set(p.sku,code);}}
+ for(const p of DB.inventory){const code=String(p.barcode||'');if(code){barcodeOwners.set(code,p.sku);skuBarcodes.set(p.sku,code);}}
+ const errors=[],valid=[],today=ssUKDay(),receiptKey=new Set();
+ if(kind==='sales')for(const r of E.sales)for(const l of r.lines)receiptKey.add(r.store+'|'+l.sku+'|'+ssUKDay(r.ts));
+ for(let i=0;i<rows.length;i++){
+  const r=rows[i],row=i+2;try{
+   const sku=(r.sku||'').toUpperCase(),store=r.store_id;
+   if(!/^[A-Z0-9._-]{1,48}$/.test(sku)||!storeOf(store))throw Error('Invalid SKU or store ID.');
+   const key=store+'|'+sku,existing=DB.inventory.find(p=>p.sku===sku&&p.store===store);
+   if(kind==='sales'){
+    if(!existing)throw Error('Unknown product at this store. Import inventory first.');
+    const day=r.date;if(!ssValidDate(day)||day>=today)throw Error('Date must be a completed trading day (YYYY-MM-DD, before today).');
+    if(day<ssDateShift(today,-366))throw Error('Date must be within the last 366 days.');
+    const k=key+'|'+day;if(keys.has(k))throw Error('Duplicate store/SKU/date.');
+    if(receiptKey.has(k))throw Error('This date already has a local POS receipt for the product. Import earlier dates to prevent double counting.');
+    const qty=ssCsvNumber(r.quantity_sold,'quantity_sold',true);keys.add(k);valid.push({sku,store,key,day,qty});continue;
+   }
+   if(keys.has(key))throw Error('Duplicate store/SKU in CSV.');
+   if(!r.name||r.name.length>120||/[<>\x00-\x1f]/.test(r.name))throw Error('Invalid product name.');
+   const category=CATS.find(c=>c.toLowerCase()===r.category.toLowerCase());if(!category)throw Error('Unknown category. Use '+CATS.join(', ')+'.');
+   if(!supplier(r.supplier_id))throw Error('Unknown supplier ID.');
+   const stock=ssCsvNumber(r.current_stock,'current_stock',true),reorder=ssCsvNumber(r.reorder_point,'reorder_point',true),cost=ssCsvNumber(r.unit_cost,'unit_cost');
+   if(!existing&&!r.selling_price)throw Error('New products require selling_price.');
+   const price=r.selling_price!==undefined&&r.selling_price!==''?ssCsvNumber(r.selling_price,'selling_price'):existing.price;
+   const pack=r.pack_size?ssCsvNumber(r.pack_size,'pack_size',true,1):existing?.pack||cat(sku)?.pack||1;
+   const barcode=r.barcode||skuBarcodes.get(sku)||'';
+   if(barcode&&!/^[A-Za-z0-9._-]{1,80}$/.test(barcode))throw Error('Invalid barcode.');
+   if(barcode&&barcodeOwners.has(barcode)&&barcodeOwners.get(barcode)!==sku)throw Error('Barcode already belongs to another SKU.');
+   if(r.barcode&&skuBarcodes.has(sku)&&skuBarcodes.get(sku)!==barcode)throw Error('Conflicting barcode for the same SKU. Edit product to change its registered barcode.');
+   keys.add(key);if(barcode){barcodeOwners.set(barcode,sku);skuBarcodes.set(sku,barcode);}
+   valid.push({sku,store,key,name:r.name,category,sup:r.supplier_id,stock,reorder,cost,price,pack,barcode,existing:!!existing});
+  }catch(e){errors.push('Row '+row+': '+e.message);}
+ }
+ if(errors.length)throw Error(errors.slice(0,12).join('\n')+(errors.length>12?'\n… '+(errors.length-12)+' additional row errors.':''));
+ return valid;
+}
+function ssApplyCsv(rows,kind){
+ let changed=0;
+ for(const r of rows){
+  if(kind==='sales'){const rec=ssHistoryStart(r.store,r.sku);rec.days[r.day]=r.qty;changed++;continue;}
+  let p=cat(r.sku);
+  if(!p){p={sku:r.sku,name:r.name,cat:r.category,cost:r.cost,price:r.price,pack:r.pack,shelf:180,sup:r.sup,base:0,dow:DOW_FLAT,cover:10};CATALOGUE.push(p);}
+  if(r.barcode)p.barcode=r.barcode;
+  const current=DB.inventory.find(i=>i.store===r.store&&i.sku===r.sku);
+  const fields={name:r.name,cat:r.category,sup:r.sup,stock:r.stock,reorder:r.reorder,cost:r.cost,price:r.price,pack:r.pack,max:Math.max(r.reorder*2,r.pack*2),barcode:r.barcode||p.barcode};
+  if(current){const delta=r.stock-current.stock;Object.assign(current,fields);if(delta)ledgerAdd(current,'Stock adjustment',delta,'Inventory CSV reconciliation');}
+  else{const it={...fields,id:r.store+'-'+r.sku+'-'+Date.now()+'-'+changed,sku:r.sku,store:r.store,shelf:p.shelf||180,lastRestock:new Date(),expiry:addDays(new Date(),p.shelf||180),recent:0};DB.inventory.unshift(it);ledgerAdd(it,'Opening stock',r.stock,'Product registered via inventory CSV');}
+  DB.sales[r.key]=DB.sales[r.key]||[];ssHistoryStart(r.store,r.sku);changed++;
+ }
+ return changed;
+}
+function ssCsvTemplate(kind){
+ const today=ssUKDay(),day=ssDateShift(today,-14),store=STORES[0].id,supplierId=SUPPLIERS[0].id;
+ if(kind==='sales')return SS_SALES_COLUMNS.join(',')+'\n'+Array.from({length:14},(_,i)=>[ssDateShift(day,i),'SAMPLE-001',store,10].join(',')).join('\n');
+ return SS_PRODUCT_COLUMNS.join(',')+'\n'+['SAMPLE-001','Sample Sparkling Water 500ml','Drinks',store,12,20,supplierId,0.60,1.25,'0099000012345',24].join(',');
+}
+function ssDownloadCsv(csv,name){
+ const blob=new Blob([csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+async function ssLoadCsv(input){
+ const file=input.files?.[0];if(!file)return;
+ if(file.size>2500000)return toast('CSV exceeds 2.5 MB. Split it into smaller files.','err');
+ try{const content=await file.text();const target=$('#csvIn');if(target)target.value=content;}catch(e){toast('Could not read CSV file.','err');}
+}
+function importModal(kind='products'){
+ ssImportKind=kind;
+ modal({wide:true,title:'Import CSV',sub:'Validate product records or historical daily sales before saving',body:'<div class="row" style="flex-wrap:wrap;margin-bottom:12px"><button class="btn '+(kind==='products'?'primary':'')+'" onclick="importModal(\'products\')">Product inventory</button><button class="btn '+(kind==='sales'?'primary':'')+'" onclick="importModal(\'sales\')">Daily sales history</button></div><p class="muted">'+(kind==='sales'?'Use one row per date, SKU and store. Include explicit zero-sales days. Import dates before today and before any matching recorded POS receipts. At least 14 consecutive completed trading days are needed for a forecast. This import does not create receipts, revenue or change stock.':'Inventory import sets absolute on-hand quantities, including zero, and creates new catalogue entries. Selling price is required for new SKUs. Imported products switch to recorded-data forecasting, not synthetic demo demand.')+'</p><div class="why mono tiny" style="overflow-wrap:anywhere;margin:12px 0">'+(kind==='sales'?SS_SALES_COLUMNS:SS_PRODUCT_COLUMNS).join(',')+'</div><div class="row" style="flex-wrap:wrap;margin-bottom:12px"><button class="btn" onclick="ssDownloadCsv(ssCsvTemplate(ssImportKind),ssImportKind===\'sales\'?\'smartstock-sales-template.csv\':\'smartstock-products-template.csv\')">Download CSV template</button><label class="field"><span>Upload CSV file</span><input type="file" accept=".csv,text/csv,text/plain" onchange="ssLoadCsv(this)"></label></div><label class="field"><span>Or paste CSV content</span><textarea id="csvIn" rows="8" placeholder="'+esc(ssCsvTemplate(kind))+'"></textarea></label><pre id="csvResult" style="white-space:pre-wrap;font:inherit;margin-top:12px;color:var(--rose)"></pre><p class="tiny muted">Store IDs: '+STORES.map(s=>esc(s.id+' '+s.name)).join(' · ')+'<br>Supplier IDs: '+SUPPLIERS.map(s=>esc(s.id+' '+s.name)).join(' · ')+'</p>',foot:'<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="validate-csv">Validate and import</button>'});
+}
+async function validateCsv(){
+ if(!ssReady||ssBusy)return toast('Device storage not ready.','err');
+ const out=$('#csvResult'),kind=ssImportKind;let rows;
+ try{rows=ssValidateCsv($('#csvIn').value,kind);}catch(e){out.textContent=e.message;return;}
+ const message=kind==='sales'?'Import '+rows.length+' daily sales totals? Matching imported totals will be replaced, not added. No stock will be deducted.':'Import '+rows.length+' product rows? Current stock will be replaced with CSV quantities for matching products. Forecasting for these records will use actual sales rather than demo history.';
+ if(!confirm(message))return;
+ ssBusy=true;const before=ssRaw();
+ try{await ssQueue;const n=ssApplyCsv(rows,kind),raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBusy=false;ssScheduleCloud();closeModal();renderNav();render();toast(n+' '+(kind==='sales'?'daily sales rows':'product rows')+' imported and saved.');}
+ catch(e){ssRestore(before);ssBusy=false;out.textContent='Import not saved: '+e.message;}
+}
+
 async function exportCsv(what){
   let rows=[],name='smartstock-export.csv';
   if(what==='inventory'||what==='overview'){
     name='smartstock-inventory.csv';
-    rows=[['sku','name','category','store_id','store','current_stock','reorder_point','supplier_id','unit_cost','stock_value','status']];
-    filteredInv().forEach(i=>rows.push([i.sku,i.name,i.cat,i.store,storeOf(i.store).name,i.stock,i.reorder,i.sup,i.cost.toFixed(2),(i.stock*i.cost).toFixed(2),statusOf(i)]));
+    rows=[['sku','name','category','store_id','current_stock','reorder_point','supplier_id','unit_cost','selling_price','barcode','pack_size','store','stock_value','status']];
+    filteredInv().forEach(i=>rows.push([i.sku,i.name,i.cat,i.store,i.stock,i.reorder,i.sup,i.cost.toFixed(2),i.price.toFixed(2),i.barcode||cat(i.sku)?.barcode||'',i.pack||cat(i.sku)?.pack||1,storeOf(i.store).name,(i.stock*i.cost).toFixed(2),statusOf(i)]));
   } else if(what==='replenishment'){
     name='smartstock-replenishment.csv';
     rows=[['sku','name','store','current_stock','lead_days','forecast_lead_demand','forecast_cover_demand','target_stock','suggested_order','supplier','estimated_cost']];
@@ -3064,6 +3138,7 @@ async function exportCsv(what){
     rows.push(['inventory_turnover',k.turns.toFixed(2),'annualised',S.anRange]);
   }
   const csv=rows.map(r=>r.map(c=>/[",\n]/.test(String(c))?'"'+String(c).replace(/"/g,'""')+'"':c).join(',')).join('\n');
+  try{ssDownloadCsv(csv,name);toast(name+' downloaded');return;}catch(e){}
   let saved=false;
   try{
     const dl = window.claude && await window.claude.use('downloads');
