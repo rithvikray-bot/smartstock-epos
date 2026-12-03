@@ -631,6 +631,53 @@ const CATALOGUE = [
   {sku:'HSE-0824',name:'Fairy Liquid Original 433ml',cat:'Household',cost:0.78,price:1.60,pack:12,shelf:720,sup:'SUP-04',base:4,dow:DOW_FLAT,cover:30}
 ];
 
+
+/* Product imagery: locally rendered illustrations for the demo catalogue;
+   actual photos can be uploaded and saved in the device catalogue. */
+const SS_ART={
+ 'DRK-0110':['bottle','#ce1429','COCA-COLA','500 ml'],'DRK-0142':['bottle','#245eaa','HIGHLAND','SPRING'],'DRK-0177':['can','#17251b','MONSTER','ENERGY'],'DRK-0181':['can','#a5aab1','DIET','COKE'],'DRK-0195':['carton','#f58b28','TROPICANA','ORANGE'],'DRK-0203':['bottle','#f28820','LUCOZADE','ENERGY'],'DRK-0214':['bottle','#202b43','PEPSI','MAX'],
+ 'BAK-0201':['bag','#e97528','WARBURTONS','TOASTIE'],'BAK-0209':['bag','#8b5436','HOVIS','WHOLEMEAL'],'BAK-0216':['bag','#b97a39','CROISSANTS','4 PACK'],'BAK-0223':['box','#ea8ea4','DOUGHNUTS','2 PACK'],'BAK-0230':['box','#b08d4c','HAM & CHEESE','SANDWICH'],
+ 'DRY-0305':['milk','#21966c','SEMI SKIMMED','MILK'],'DRY-0312':['box','#8b2637','CATHEDRAL','CITY'],'DRY-0319':['box','#c6b899','LURPAK','BUTTER'],'DRY-0326':['tub','#175c9e','FAGE','TOTAL'],'DRY-0333':['box','#a98c65','FREE RANGE','EGGS'],
+ 'SNK-0418':['bag','#2664b5','WALKERS','CHEESE & ONION'],'SNK-0425':['bag','#cc562a','KP','PEANUTS'],'SNK-0432':['bag','#ae171f','DORITOS','CHILLI'],'SNK-0439':['bag','#e1a4bf','PROPERCORN','SWEET & SALTY'],
+ 'CNF-0522':['bar','#60269a','CADBURY','DAIRY MILK'],'CNF-0529':['bar','#39865d','EXTRA','PEPPERMINT'],'CNF-0536':['bag','#e0a927','HARIBO','STARMIX'],'CNF-0543':['bar','#b52d38','MCVITIES','DIGESTIVES'],
+ 'AMB-0630':['tub','#d9a51c','POT NOODLE','CHICKEN'],'AMB-0641':['can','#158b86','HEINZ','BEANS'],'AMB-0652':['bag','#a92735','NAPOLINA','FUSILLI'],'AMB-0663':['bag','#254b91','TILDA','BASMATI'],'AMB-0674':['box','#229244','PG TIPS','TEA'],'AMB-0688':['jar','#893725','NESCAFE','ORIGINAL'],'AMB-0699':['box','#bf2a37','KELLOGGS','CORN FLAKES'],
+ 'FRZ-0744':['box','#af282b','CHICAGO TOWN','PIZZA'],'FRZ-0751':['tub','#559ad8','BEN & JERRYS','COOKIE DOUGH'],'FRZ-0758':['bag','#e9a625','MCCAIN','HOME CHIPS'],
+ 'HSE-0810':['box','#3987bd','PLENTY','KITCHEN ROLL'],'HSE-0817':['bag','#3a7cb8','ANDREX','CLASSIC CLEAN'],'HSE-0824':['bottle','#218947','FAIRY','ORIGINAL']
+};
+const SS_CATEGORY_ART={Drinks:'bottle',Bakery:'bag',Dairy:'milk',Snacks:'bag',Confectionery:'bar',Ambient:'box',Frozen:'bag',Household:'box'};
+function ssPhoto(it){const p=cat(it.sku);const photo=p?.photo||it.photo||'';return /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)?photo:'';}
+function ssProductArt(it){
+ const [kind,color,name,sub]=SS_ART[it.sku]||[SS_CATEGORY_ART[it.cat]||'box','#526a93',String(it.name||'Product').slice(0,19).toUpperCase(),it.cat||''];
+ const shapes={
+ bottle:'<path d="M49 12h22v15c0 8 14 12 14 26v43c0 8-5 12-12 12H47c-7 0-12-4-12-12V53c0-14 14-18 14-26z" fill="'+color+'"/><rect x="48" y="9" width="24" height="10" rx="3" fill="#d2d8e4"/><path d="M42 48v45" stroke="#fff" stroke-width="3" opacity=".4"/>',
+ can:'<rect x="36" y="15" width="48" height="93" rx="9" fill="'+color+'"/><ellipse cx="60" cy="17" rx="23" ry="6" fill="#c7ced7"/><ellipse cx="60" cy="17" rx="8" ry="2" fill="#7a8795"/>',
+ carton:'<path d="M30 34 45 15h30l15 19v72H30z" fill="'+color+'"/><path d="m30 34 15-19h30l15 19z" fill="#e6eaf0"/><rect x="65" y="16" width="13" height="8" rx="2" fill="#fff"/>',
+ milk:'<path d="M40 24h34l12 22v56H34V46z" fill="#f8fafc" stroke="#a7b6c9"/><rect x="40" y="13" width="34" height="13" rx="3" fill="'+color+'"/><rect x="34" y="52" width="52" height="43" fill="'+color+'"/>',
+ bag:'<path d="M22 20h76l-5 10 6 70-7 8H28l-7-8 6-70z" fill="'+color+'"/><path d="M24 24h72M25 101h70" stroke="#fff" stroke-width="3" opacity=".45"/>',
+ box:'<path d="M23 25 34 16h64v81l-11 11H23z" fill="'+color+'"/><path d="m87 25 11-9v81l-11 11z" fill="#000" opacity=".18"/><path d="m23 25 11-9h64l-11 9z" fill="#fff" opacity=".3"/>',
+ bar:'<rect x="15" y="34" width="90" height="52" rx="4" fill="'+color+'"/><path d="M20 37v46m80-46v46" stroke="#fff" stroke-width="3" opacity=".45"/>',
+ tub:'<path d="M24 30h72L86 103H34z" fill="'+color+'"/><ellipse cx="60" cy="30" rx="38" ry="10" fill="#e6eaf0"/>',
+ jar:'<rect x="32" y="29" width="56" height="78" rx="11" fill="'+color+'"/><rect x="34" y="16" width="52" height="17" rx="3" fill="#3c4149"/>'
+ };
+ const lines=[name,sub].map((v,i)=>'<text x="60" y="'+(i?72:60)+'" text-anchor="middle" font-family="Arial,sans-serif" font-size="'+(i?8:9)+'" font-weight="700" fill="#fff" textLength="'+Math.min(68,v.length*(i?4.3:5))+'" lengthAdjust="spacingAndGlyphs">'+esc(v)+'</text>').join('');
+ const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="12" fill="#eef2f7"/><ellipse cx="60" cy="111" rx="35" ry="4" fill="#b9c4d3" opacity=".45"/>'+shapes[kind]+'<rect x="24" y="48" width="72" height="30" rx="4" fill="#101e36" opacity=".8"/>'+lines+'</svg>';
+ return 'data:image/svg+xml;charset=UTF-8,'+encodeURIComponent(svg);
+}
+function ssProductImage(it,size=46){
+ const photo=ssPhoto(it),src=photo||ssProductArt(it);
+ return '<img src="'+esc(src)+'" alt="'+esc((photo?'Product photo: ':'Product illustration: ')+it.name)+'" title="'+(photo?'Uploaded photo':'Illustrative demo pack — upload actual photo in Edit product')+'" width="'+size+'" height="'+size+'" style="width:'+size+'px;height:'+size+'px;object-fit:contain;border-radius:8px;background:#eef2f7;flex:none;vertical-align:middle">';
+}
+let ssPendingPhoto='',ssPhotoLoading=false,ssPhotoToken=0;
+async function ssPickPhoto(input){
+ const file=input.files?.[0],token=++ssPhotoToken;if(!file)return;
+ if(!/^image\/(jpeg|png|webp)$/.test(file.type)||file.size>12000000){toast('Choose a JPG, PNG or WebP photo under 12 MB.','err');return;}
+ ssPhotoLoading=true;const url=URL.createObjectURL(file);
+ try{const img=new Image();img.src=url;await img.decode();if(token!==ssPhotoToken)return;const ratio=Math.min(1,320/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*ratio));c.height=Math.max(1,Math.round(img.height*ratio));const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);let data=c.toDataURL('image/jpeg',.72);if(data.length>45000)data=c.toDataURL('image/jpeg',.40);if(data.length>65000)throw Error('Photo too detailed. Crop or select a smaller image.');ssPendingPhoto=data;const preview=$('#pmPhotoPreview');if(preview)preview.src=data;
+ }catch(e){if(token===ssPhotoToken)toast(esc(e.message||'Cannot open photo'),'err');}
+ finally{URL.revokeObjectURL(url);if(token===ssPhotoToken)ssPhotoLoading=false;}
+}
+function ssRemovePhoto(){ssPhotoToken++;ssPhotoLoading=false;ssPendingPhoto='';const p=$('#pmPhotoPreview');if(p)p.src=ssProductArt({sku:$('#pmSku').value,name:$('#pmName').value,cat:$('#pmCat').value});}
+
 const HISTORY_DAYS = 90;
 /* Stores in the demo hold a little more than the bare cover target, as real
    stockrooms do. One constant so depth stays consistent everywhere. */
@@ -1251,7 +1298,7 @@ function pageInventory(){
     ${rows.length? `<div class="tw"><table>
       <thead><tr><th>Product</th><th>SKU</th><th>Category</th><th>Store</th><th>Current stock</th><th>Incoming</th><th>Reorder point</th><th>Supplier</th><th>Unit cost</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody>${rows.map(r=>{const st=statusOf(r);return `<tr class="clickable" data-act="open-product" data-id="${r.id}">
-        <td><div class="prod-name">${esc(r.name)}</div></td>
+        <td><div style="display:flex;align-items:center;gap:10px">${ssProductImage(r)}<div class="prod-name">${esc(r.name)}</div></div></td>
         <td class="sku">${r.sku}</td>
         <td class="tiny">${r.cat}</td>
         <td class="tiny">${storeOf(r.store).city}</td>
@@ -1294,7 +1341,7 @@ function pageProduct(){
   <div class="grid" style="grid-template-columns:300px 1fr;align-items:start">
     <div class="grid" style="gap:16px">
       <div class="panel"><div class="panel-body">
-        <div class="imgph" style="margin-bottom:14px">Product image</div>
+        <div style="display:flex;justify-content:center;margin-bottom:14px">${ssProductImage(it,150)}</div>
         <div class="spread" style="margin-bottom:10px"><span class="badge ${badgeClass(st)}">${st}</span>
           ${dte<=Math.max(3,it.shelf*0.18)?`<span class="badge b-exp">Expiry risk</span>`:''}</div>
         <div class="stat-line"><span class="muted">Current stock</span><b>${it.stock} units</b></div>${ssInboundCard(it)}
@@ -2730,9 +2777,11 @@ function productModal(id, prefill){
   ssRegisterForPOS=!!prefill?.pos;
   const it=id?DB.inventory.find(i=>i.id===id):null;
   const pf=prefill||{};
+  ssPhotoToken++;ssPhotoLoading=false;ssPendingPhoto=ssPhoto(it||pf);
+  const photoItem=it||{sku:pf.sku||'',name:pf.name||'New product',cat:pf.cat||CATS[0]};
   modal({title:it?'Edit product':'Add product',sub:it?`${it.sku} · ${storeOf(it.store).name}`:(pf.barcode?`Scanned barcode ${pf.barcode}`:'Create a new inventory record in the demo workspace'),
     body:`<div class="grid" style="grid-template-columns:1fr 1fr;gap:14px">
-      <label class="field" style="grid-column:span 2"><span>Product name</span><input type="text" id="pmName" value="${it?esc(it.name):esc(pf.name||'')}" placeholder="e.g. Sparkling Water 500ml"></label>
+      <div style="grid-column:span 2;display:flex;gap:12px;align-items:center"><img id="pmPhotoPreview" width="82" height="82" style="object-fit:contain;background:#eef2f7;border-radius:8px" alt="Product picture preview" src="${esc(ssPendingPhoto||ssProductArt(photoItem))}"><div><label class="field"><span>Actual product photo (optional)</span><input type="file" id="pmPhoto" accept="image/jpeg,image/png,image/webp" onchange="ssPickPhoto(this)"></label><button type="button" class="btn sm" onclick="ssRemovePhoto()">Use illustration</button><p class="tiny muted">Saved on this device for offline use.</p></div></div><label class="field" style="grid-column:span 2"><span>Product name</span><input type="text" id="pmName" value="${it?esc(it.name):esc(pf.name||'')}" placeholder="e.g. Sparkling Water 500ml"></label>
       <label class="field"><span>SKU</span><input type="text" id="pmSku" value="${it?esc(it.sku):esc(pf.sku||'')}" placeholder="DRK-0000" ${it?'readonly':''}></label>
       <label class="field"><span>Category</span><select id="pmCat">${CATS.map(c=>`<option ${(it?it.cat:pf.cat)===c?'selected':''}>${c}</option>`).join('')}</select></label>
       <label class="field"><span>Store</span><select id="pmStore" ${it||pf.pos?'disabled':''}>${STORES.map(s=>`<option value="${s.id}" ${(it?it.store:pf.store)===s.id?'selected':''}>${s.name}</option>`).join('')}</select></label>
@@ -2755,6 +2804,7 @@ function ssNewSku(code){
 }
 async function saveProduct(id){
   if(!ssReady||ssBusy)return toast('Device storage not ready.','err');
+  if(ssPhotoLoading)return toast('Photo is still loading. Try Save again.','err');
   const v=s=>$(s).value;
   const name=v('#pmName').trim(),sku=v('#pmSku').trim().toUpperCase(),barcode=v('#pmBarcode').trim();
   const store=v('#pmStore'),cost=Number(v('#pmCost')),price=Number(v('#pmPrice')),stock=Number(v('#pmStock')),reorder=Number(v('#pmReorder')),sup=v('#pmSup'),category=v('#pmCat');
@@ -2767,6 +2817,7 @@ async function saveProduct(id){
   if(p&&barcode&&p.barcode&&p.barcode!==barcode&&!id)return toast('This SKU has a different registered barcode. Use a new SKU.','err');
   if(!p)CATALOGUE.push({sku,name,cat:category,cost,price,pack:12,shelf:180,sup,base:0,dow:DOW_FLAT,cover:10,barcode:barcode||undefined});
   else if(barcode)p.barcode=barcode;
+  const product=cat(sku);if(product){if(ssPendingPhoto)product.photo=ssPendingPhoto;else delete product.photo;}
   if(barcode)DB.inventory.filter(i=>i.sku===sku).forEach(i=>i.barcode=barcode);
   if(id){
     const it=DB.inventory.find(i=>i.id===id);if(!it)return;
@@ -3361,7 +3412,7 @@ function eResults(){
   const q=E.q.trim().toLowerCase(),st=eStore();
   const rows=DB.inventory.filter(i=>i.store===st&&(!q||i.name.toLowerCase().includes(q)||i.sku.toLowerCase().includes(q)||eCode(i).includes(q))).slice(0,24);
   return rows.map(it=>{const s=statusOf(it);return `<button class="btn" style="display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;margin-bottom:6px" onclick="${it.stock<=0?`ssRecordMissed('${it.sku}')`:`eAdd('${it.sku}')`}">
-   <span><b>${esc(it.name)}</b><br><small class="muted">${it.sku} · ${eCode(it)}</small></span>
+   <span style="display:flex;align-items:center;gap:9px">${ssProductImage(it,48)}<span><b>${esc(it.name)}</b><br><small class="muted">${it.sku} · ${eCode(it)}</small></span></span>
    <span style="text-align:right"><b>${money(it.price)}</b><br><small><span class="badge ${badgeClass(s)}">${s}</span> ${it.stock} in stock${it.stock<=0?' · Record unmet request':''}</small></span></button>`}).join('')||'<p class="muted">No matching products in this store.</p>';
 }
 function eAdd(sku,qty=1){
@@ -3387,15 +3438,31 @@ function eScan(raw){
 function eSearchKey(e){
   if(e.key!=='Enter')return;e.preventDefault();eScan(E.q);
 }
+
+function ssCashState(raw,total){
+ const s=String(raw??'').trim();
+ const valid=/^\d+(?:\.\d{0,2})?$|^\.\d{1,2}$/.test(s)&&Number.isFinite(Number(s))&&Number(s)<=1000000;
+ const due=Math.round(total*100),paid=valid?Math.round(Number(s)*100):0;
+ return {valid,due,paid,change:paid-due,canPay:valid&&paid>=due};
+}
+function ssUpdateCash(value){
+ E.tender=String(value??'');const state=ssCashState(E.tender,eTotals().total),msg=$('#cashChange'),btn=$('#completeSaleBtn');
+ if(msg){msg.textContent=!E.tender?'Enter the amount received':!state.valid?'Enter a valid cash amount (up to 2 decimal places)':state.change>=0?'Change due: '+money(state.change/100):'Short by: '+money(-state.change/100);msg.style.color=state.canPay?'var(--emerald)':'var(--muted)';}
+ if(btn)btn.disabled=!ssReady||ssBusy||!E.cart.length||(E.method==='Cash'&&!state.canPay);
+}
+function ssQuickCash(value){
+ const field=$('#cashTender');if(!field)return;const amount=value==='exact'?eTotals().total:Number(value);field.value=amount.toFixed(2);ssUpdateCash(field.value);
+}
+
 function pagePOS(){
-  const st=eStore(),T=eTotals(),tender=+E.tender||0,change=+(tender-T.total).toFixed(2);
+  const st=eStore(),T=eTotals(),cash=ssCashState(E.tender,T.total);
   const rows=E.cart.map(l=>{const it=eInv(st,l.sku),after=it.stock-l.qty,rec=recommend({...it,stock:after});
    const flag=after<=0?'<span class="badge b-out">Sells out</span>':after<it.reorder?`<span class="badge b-low">Below reorder (${it.reorder})</span>`:'';
-   return `<tr><td><b>${esc(it.name)}</b><br><small class="muted">${money(it.price)} · ${after} left ${flag}${rec&&rec.qty>0&&after<it.reorder?` · suggested reorder ${rec.qty}`:''}</small></td>
+   return `<tr><td><div style="display:flex;align-items:center;gap:8px">${ssProductImage(it,38)}<span><b>${esc(it.name)}</b><br><small class="muted">${money(it.price)} · ${after} left ${flag}${rec&&rec.qty>0&&after<it.reorder?` · suggested reorder ${rec.qty}`:''}</small></span></div></td>
    <td><button class="btn sm" onclick="eQty('${l.sku}',${l.qty-1})">−</button> <input type="number" min="1" max="${it.stock}" value="${l.qty}" style="width:56px" onchange="eQty('${l.sku}',this.value)"> <button class="btn sm" onclick="eQty('${l.sku}',${l.qty+1})">+</button></td>
    <td><input type="number" min="0" max="100" value="${l.disc}" style="width:52px" onchange="eDisc('${l.sku}',this.value)">%</td><td style="text-align:right">${money(eLine(l))}</td></tr>`}).join('');
   return pageHead('Point of Sale','Every completed sale deducts stock and feeds forecasting, alerts and reorders instantly. Built-in demo POS; no external EPOS is connected.',
-   `<select onchange="E.store=this.value;E.cart=[];render()">${STORES.map(s=>`<option value="${s.id}" ${s.id===st?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`)+`
+   `<select onchange="E.store=this.value;E.cart=[];E.tender=\'\';render()">${STORES.map(s=>`<option value="${s.id}" ${s.id===st?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`)+`
   <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px;align-items:start">
    <div class="card" style="padding:16px"><input id="epQ" placeholder="Scan barcode or search name / SKU…" value="${esc(E.q)}" style="width:100%;margin-bottom:10px" oninput="E.q=this.value;$('#epRes').innerHTML=eResults()" onkeydown="eSearchKey(event)" autofocus>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><button class="btn sm primary" onclick="ssFocusScan()">Scanner input</button><button class="btn sm" onclick="scanModal(\'pos\')">Camera scan</button><button class="btn sm" onclick="productModal(null,{store:eStore(),sku:ssNewSku(String(Date.now())),pos:true})">Register product</button></div><p class="muted tiny">USB/Bluetooth HID: focus scanner input; set scanner suffix to Enter. Unknown codes open registration.</p><div id="epRes" style="max-height:560px;overflow:auto">${eResults()}</div></div>
@@ -3405,20 +3472,20 @@ function pagePOS(){
      <select onchange="E.cd.t=this.value;render()"><option ${E.cd.t==='%'?'selected':''}>%</option><option ${E.cd.t==='£'?'selected':''}>£</option></select>
      <input type="number" min="0" value="${E.cd.v}" style="width:70px" onchange="E.cd.v=Math.max(0,+this.value||0);render()"></div>
     <p style="text-align:right;margin:10px 0">Subtotal ${money(T.sub)}${T.cd?`<br>Order discount −${money(T.cd)}`:''}<br><b style="font-size:22px">Total ${money(T.total)}</b></p>
-    <div style="display:flex;gap:8px;margin-bottom:8px"><select onchange="E.method=this.value;render()">${['Cash','Card'].map(m=>`<option ${E.method===m?'selected':''}>${m}</option>`).join('')}</select>
-     ${E.method==='Cash'?`<input type="number" step="0.01" placeholder="Cash tendered" value="${E.tender}" oninput="E.tender=this.value" onchange="render()" style="flex:1">`:`<input placeholder="Card terminal reference" value="${esc(E.ref)}" oninput="E.ref=this.value" style="flex:1">`}</div>
-    ${E.method==='Cash'&&tender?`<p class="muted">${change>=0?'Change due '+money(change):'Short by '+money(-change)}</p>`:''}
-    <button class="btn primary full" ${E.cart.length?'':'disabled'} onclick="eCheckout()">Complete sale</button>
-    <button class="btn full" style="margin-top:6px" ${E.cart.length?'':'disabled'} onclick="E.cart=[];E.cd.v=0;render()">Clear cart</button>
+    <div style="display:flex;gap:8px;margin-bottom:8px"><select onchange="E.method=this.value;E.tender=\'\';render()">${['Cash','Card'].map(m=>`<option ${E.method===m?'selected':''}>${m}</option>`).join('')}</select>
+     ${E.method==='Cash'?`<input id="cashTender" type="text" inputmode="decimal" autocomplete="off" placeholder="Cash received (£)" value="${esc(E.tender)}" oninput="ssUpdateCash(this.value)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();eCheckout()}" style="flex:1">`:`<input placeholder="Card terminal reference" value="${esc(E.ref)}" oninput="E.ref=this.value" style="flex:1">`}</div>
+    ${E.method==='Cash'?`<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px"><button class="btn sm" onclick="ssQuickCash('exact')">Exact cash</button>${[5,10,20,50].map(n=>`<button class="btn sm" onclick="ssQuickCash(${n})">£${n}</button>`).join('')}</div><p id="cashChange" style="font-weight:700;color:${cash.canPay?'var(--emerald)':'var(--muted)'}">${!E.tender?'Enter the amount received':!cash.valid?'Enter valid cash amount':cash.change>=0?'Change due: '+money(cash.change/100):'Short by: '+money(-cash.change/100)}</p>`:''}
+    <button id="completeSaleBtn" class="btn primary full" ${ssReady&&!ssBusy&&E.cart.length&&(E.method!=='Cash'||cash.canPay)?'':'disabled'} onclick="eCheckout()">Complete sale</button>
+    <button class="btn full" style="margin-top:6px" ${E.cart.length?'':'disabled'} onclick="E.cart=[];E.cd.v=0;E.tender='';render()">Clear cart</button>
     <p class="muted" style="font-size:12px">Card payments are recorded against a reference from your external terminal; no payment gateway is connected.</p></div></div>`;
 }
 async function eCheckout(){
   if(!ssReady||ssBusy||!E.cart.length)return;
-  const st=eStore(),T=eTotals(),tender=+E.tender||0;
+  const st=eStore(),T=eTotals(),cash=ssCashState($('#cashTender')?.value??E.tender,T.total),tender=cash.paid/100;
   for(const l of E.cart){const it=eInv(st,l.sku);if(l.qty>it.stock)return toast(`${it.name}: only ${it.stock} left`,'err')}
-  if(E.method==='Cash'&&tender<T.total)return toast('Cash tendered is less than the total','err');
+  if(E.method==='Cash'&&!cash.canPay)return toast('Enter valid cash received equal to or above the bill total.','err');
   const s={id:'R-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)).toUpperCase(),ts:Date.now(),store:st,method:E.method,ref:E.ref,
-   tender:E.method==='Cash'?tender:T.total,change:E.method==='Cash'?+(tender-T.total).toFixed(2):0,...T,cdisc:{...E.cd},voided:false,
+   tender:E.method==='Cash'?tender:T.total,change:E.method==='Cash'?cash.change/100:0,...T,cdisc:{...E.cd},voided:false,
    lines:E.cart.map(l=>{const it=eInv(st,l.sku);return{sku:l.sku,name:it.name,qty:l.qty,price:it.price,cost:it.cost,disc:l.disc,total:eLine(l)}})};
   ssBusy=true;const saved=await ssCommitReceipt(s,1);ssBusy=false;if(!saved)return;E.sales.push(s);ssScheduleCloud();E.cart=[];E.cd.v=0;E.tender='';E.ref='';
   renderNav();render();receiptModal(s.id,true);
