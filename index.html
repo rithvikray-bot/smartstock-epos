@@ -571,7 +571,7 @@ tbody tr:hover{background:var(--sunk)}
         <p class="tiny">All records are generated. Reset to start the walkthrough again.</p>
         <button class="btn sm primary full" data-act="scan">Scan barcode</button>
         <button class="btn sm full" onclick="ssCloudModal()">SQL database &amp; daily sales</button><button class="btn sm full" data-act="why-smartstock">Why SmartStock?</button>
-        <button class="btn sm ghost full" data-act="reset-demo">Reset demo data</button>
+        <button class="btn sm ghost full" onclick="ssStartClean()">Remove demo stock</button><button class="btn sm ghost full" onclick="ssExportDemoArchive()">Export pre-clean backup</button>
       </div>
     </div>
   </aside>
@@ -763,6 +763,7 @@ async function ssPickPhoto(input){
 }
 function ssRemovePhoto(){ssPhotoToken++;ssPhotoLoading=false;ssPendingPhoto='';const p=$('#pmPhotoPreview');if(p)p.src=ssProductArt({sku:$('#pmSku').value,name:$('#pmName').value,cat:$('#pmCat').value});}
 
+const SS_SEED_SKUS=new Set(CATALOGUE.map(p=>p.sku));
 const HISTORY_DAYS = 90;
 /* Stores in the demo hold a little more than the bare cover target, as real
    stockrooms do. One constant so depth stays consistent everywhere. */
@@ -940,6 +941,53 @@ function ssEnsureCatalogue(){
   if(!ssReal(it.store,it.sku)&&(DB.sales[it.store+'|'+it.sku]||[]).length<14)ssHistoryStart(it.store,it.sku);
  }
 }
+
+function ssBlankWorkspace(){
+ CATALOGUE.splice(0);
+ DB={clean:true,inventory:[],sales:{},actualHistory:{},pos:[],waste:[],ledger:[],decisions:{},wasteActions:{},resolved:{},seq:1047,deliveries:[],missedDemand:[],ai:{ig:{},ok:{},q:{},cut:{},dis:{},ds:{},ex:{},conf:{},deadRec:{},prices:[]}};
+}
+function ssCleanDemoRecords(){
+ if(DB.clean)return;
+ const receiptKeys=new Set(E.sales.flatMap(r=>r.lines.map(l=>r.store+'|'+l.sku)));
+ const realKeys=new Set(Object.keys(DB.actualHistory||{}));
+ const movementKeys=new Set(DB.ledger.filter(l=>l.type!=='Opening stock').map(l=>l.store+'|'+l.sku));
+ const keep=DB.inventory.filter(it=>!SS_SEED_SKUS.has(it.sku)||it.id!==it.store+'-'+it.sku||realKeys.has(it.store+'|'+it.sku)||receiptKeys.has(it.store+'|'+it.sku)||movementKeys.has(it.store+'|'+it.sku));
+ const keys=new Set(keep.map(i=>i.store+'|'+i.sku)),ids=new Set(keep.map(i=>i.id)),skus=new Set(keep.map(i=>i.sku));
+ DB.inventory=keep;CATALOGUE.splice(0,CATALOGUE.length,...CATALOGUE.filter(p=>skus.has(p.sku)));
+ DB.ledger=DB.ledger.filter(l=>keys.has(l.store+'|'+l.sku));
+ DB.pos=DB.pos.filter(p=>!/^PO-2026-104[1-6]$/.test(p.id)||(DB.deliveries||[]).some(d=>d.po===p.id)).map(p=>({...p,lines:p.lines.filter(l=>keys.has(p.store+'|'+l.sku))})).filter(p=>p.lines.length);
+ DB.waste=DB.waste.filter(w=>!/^W-330[1-5]$/.test(w.id)&&keys.has(w.store+'|'+w.sku));
+ DB.sales={};DB.ai.prices=[];DB.ai.conf={};DB.ai.deadRec={};DB.clean=true;
+ for(const it of keep)ssHistoryStart(it.store,it.sku);
+ for(const field of ['ig','ok','q','cut','ds','ex'])for(const id of Object.keys(DB.ai[field]||{}))if(!ids.has(id))delete DB.ai[field][id];
+ for(const [id,entry] of Object.entries(DB.ai.ok||{}))if(!DB.pos.some(p=>p.id===entry.po))delete DB.ai.ok[id];
+ E.cart=[];E.q='';Object.assign(S,{product:null,rpId:null,fcProduct:keep[0]?.sku||'',fcStore:keep[0]?.store||STORES[0].id,invSearch:'',invCat:'ALL',invSup:'ALL',invStatus:'ALL'});
+}
+async function ssArchiveDemo(raw){
+ const d=await idb();await new Promise((ok,no)=>{const tx=d.transaction('workspace','readwrite');tx.objectStore('workspace').put(raw,'pre-clean-demo');tx.oncomplete=ok;tx.onabort=()=>no(tx.error||Error('Archive failed'));tx.onerror=()=>no(tx.error);});
+}
+async function ssExportDemoArchive(){
+ const d=await idb(),raw=await new Promise((ok,no)=>{const t=d.transaction('workspace','readonly'),r=t.objectStore('workspace').get('pre-clean-demo');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
+ if(!raw)return toast('No previous demo archive on this device.','err');ssDownloadCsv(raw,'smartstock-pre-clean-backup.json');
+}
+async function ssStartClean(){
+ if(!ssReady||ssBusy)return;if(DB.clean)return toast('Your workspace already uses real stock only.');
+ if(!confirm('Remove untouched sample products and synthetic history? Your registered products, recorded receipts, imported history and stock movements are retained. A copy of the previous workspace is archived on this device.'))return;
+ ssBusy=true;const before=ssRaw();
+ try{await ssQueue;await ssArchiveDemo(before);ssCleanDemoRecords();const raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBusy=false;ssScheduleCloud();closeModal();renderNav();go('inventory');toast('Sample stock removed. Add or import your products.');}
+ catch(e){ssRestore(before);ssBusy=false;toast('Clean workspace not saved: '+esc(e.message),'err');}
+}
+function ssCleanBanner(){return DB.clean?'':'<div class="notice" style="margin-bottom:12px">You are viewing sample stock. <button class="btn sm primary" onclick="ssStartClean()">Start real inventory / remove demo</button></div>';}
+function ssAutoSku(raw,name,barcode){
+ const value=String(raw||'').trim().toUpperCase();
+ if(/^[A-Z0-9._-]{1,48}$/.test(value))return value;
+ const seed=String(value||barcode||name||'').trim().toUpperCase();return 'SKU-'+hash(seed).toString(36).toUpperCase();
+}
+function ssResolveSku(raw,name,barcode,store){
+ const code=String(barcode||'').trim();const existing=code&&DB.inventory.find(i=>i.store===store&&(i.barcode||cat(i.sku)?.barcode)===code);
+ return existing?.sku||ssAutoSku(raw,name,code);
+}
+
 function ssManualOrder(it,mult=1){
  const sp=supplier(it.sup),p=cat(it.sku),pack=it.pack||p.pack||1,moq=sp.moq||1,point=it.reorder||0,incoming=onOrderUnits(it.store,it.sku),position=it.stock+incoming,target=point+pack;
  const gap=Math.max(0,target-position),qty=position<=point&&gap>0?Math.ceil(Math.max(gap,moq)/pack)*pack:0;
@@ -1406,7 +1454,7 @@ function filteredInv(){
 function pageInventory(){
   const rows=filteredInv();
   return `
-  ${pageHead('Inventory management','Search, filter and maintain product records across your stores.',`
+  ${ssCleanBanner()}${pageHead('Inventory management','Search, filter and maintain product records across your stores.',`
     <button class="btn" data-act="import-csv">Import products / sales CSV</button>
     <button class="btn" data-act="export" data-what="inventory">Export</button>
     <button class="btn primary" data-act="scan">📷 Scan / receive stock</button>
@@ -1534,6 +1582,8 @@ function pageProduct(){
 
 /* ---------- Forecasting ---------- */
 function pageForecasting(){
+  if(!DB.inventory.length)return pageHead('Demand forecasting','Add products and import historical sales to begin.')+'<div class="empty"><h4>No products yet</h4><button class="btn primary" data-nav="inventory">Add products</button></div>';
+  if(!DB.inventory.some(i=>i.store===S.fcStore&&i.sku===S.fcProduct)){const first=DB.inventory.find(i=>i.store===S.fcStore)||DB.inventory[0];S.fcStore=first.store;S.fcProduct=first.sku;}
   const store=S.fcStore, sku=S.fcProduct, h=S.fcHorizon;
   const it=DB.inventory.find(i=>i.store===store&&i.sku===sku);
   const hist=salesOf(store,sku);
@@ -2491,7 +2541,7 @@ function pageSettings(){
     <div class="panel-head"><h3 style="color:var(--rose)">Account & demo data</h3></div>
     <div class="panel-body spread">
       <div><b>Reset the demo workspace</b><p class="tiny muted" style="margin:4px 0 0">Restores all generated products, orders and decisions to their starting state.</p></div>
-      <button class="btn danger" data-act="reset-demo">Reset demo data</button>
+      <button class="btn" onclick="ssStartClean()">Remove demo stock</button><button class="btn" onclick="ssExportDemoArchive()">Export pre-clean backup</button>
     </div>
   </div>
   ${demoNote('Settings are stored in browser memory for this session. There is no account system, billing, or external data connection in this demo.')}`;
@@ -2548,6 +2598,7 @@ document.addEventListener('click',e=>{
       setTimeout(()=>{S.loading=false;$('#content').style.opacity='1';render();toast('Demo data refreshed')},600); break;
 
     case 'reset-demo':
+      if(DB.clean){toast('Real inventory mode. Demo reset is disabled.');break;}
       modal({title:'Reset demo data?',body:`<p style="margin-top:0">This restores every generated product, purchase order, approval and waste record to the state you first saw. Nothing outside this browser session is affected.</p>`,
         foot:`<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="reset-confirm">Reset demo data</button>`}); break;
     case 'reset-confirm':
@@ -2766,7 +2817,7 @@ function barcodeOf(prod){
   const h=hash(prod.sku);
   return '5'+String(200000000000+(h%700000000000)).padStart(12,'0');
 }
-function findByBarcode(code){ return CATALOGUE.find(c=>barcodeOf(c)===code); }
+function findByBarcode(code){ return CATALOGUE.find(c=>(DB.clean?(c.barcode||c.sku):barcodeOf(c))===code); }
 function scanModal(mode='inventory'){
   stopCameraScan();scanMode=mode;
   modal({title:'Scan a barcode',sub:mode==='pos'?'Scan an item to add it to the cart, or register an unknown barcode.':'Add stock to an existing product, or start a new one, in seconds',
@@ -2947,7 +2998,7 @@ function productModal(id, prefill){
   modal({title:it?'Edit product':'Add product',sub:it?`${it.sku} · ${storeOf(it.store).name}`:(pf.barcode?`Scanned barcode ${pf.barcode}`:'Create a new inventory record in the demo workspace'),
     body:`<div class="grid" style="grid-template-columns:1fr 1fr;gap:14px">
       <div style="grid-column:span 2;display:flex;gap:12px;align-items:center"><img id="pmPhotoPreview" width="82" height="82" style="object-fit:contain;background:#eef2f7;border-radius:8px" alt="Product picture preview" src="${esc(ssPendingPhoto||ssProductArt(photoItem))}"><div><label class="field"><span>Actual product photo (optional)</span><input type="file" id="pmPhoto" accept="image/jpeg,image/png,image/webp" onchange="ssPickPhoto(this)"></label><button type="button" class="btn sm" onclick="ssRemovePhoto()">Use illustration</button><p class="tiny muted">Saved on this device for offline use.</p></div></div><label class="field" style="grid-column:span 2"><span>Product name</span><input type="text" id="pmName" value="${it?esc(it.name):esc(pf.name||'')}" placeholder="e.g. Sparkling Water 500ml"></label>
-      <label class="field"><span>SKU</span><input type="text" id="pmSku" value="${it?esc(it.sku):esc(pf.sku||'')}" placeholder="DRK-0000" ${it?'readonly':''}></label>
+      <label class="field"><span>SKU (optional — auto-generated if blank)</span><input type="text" id="pmSku" value="${it?esc(it.sku):esc(pf.sku||'')}" placeholder="Automatic SKU" ${it?'readonly':''}></label>
       <label class="field"><span>Category</span><select id="pmCat">${CATS.map(c=>`<option ${(it?it.cat:pf.cat)===c?'selected':''}>${c}</option>`).join('')}</select></label>
       <label class="field"><span>Store</span><select id="pmStore" ${it||pf.pos?'disabled':''}>${STORES.map(s=>`<option value="${s.id}" ${(it?it.store:pf.store)===s.id?'selected':''}>${s.name}</option>`).join('')}</select></label>
       <label class="field"><span>Supplier</span><select id="pmSup">${SUPPLIERS.map(s=>`<option value="${s.id}" ${(it?it.sup:pf.sup)===s.id?'selected':''}>${s.name}</option>`).join('')}</select></label>
@@ -2971,13 +3022,13 @@ async function saveProduct(id){
   if(!ssReady||ssBusy)return toast('Device storage not ready.','err');
   if(ssPhotoLoading)return toast('Photo is still loading. Try Save again.','err');
   const v=s=>$(s).value;
-  const name=v('#pmName').trim(),sku=v('#pmSku').trim().toUpperCase(),barcode=v('#pmBarcode').trim();
+  const name=v('#pmName').trim(),barcode=v('#pmBarcode').trim(),sku=ssAutoSku(v('#pmSku'),name,barcode);
   const store=v('#pmStore'),cost=Number(v('#pmCost')),price=Number(v('#pmPrice')),stock=Number(v('#pmStock')),reorder=Number(v('#pmReorder')),sup=v('#pmSup'),category=v('#pmCat');
-  if(!name||name.length>120||/[<>&"\x00-\x1f]/.test(name)||! /^[A-Z0-9._-]{1,48}$/.test(sku))return toast('Enter a valid name and SKU (letters, numbers, dots, dashes or underscores).','err');
+  if(!name||name.length>120||/[<>\x00-\x1f]/.test(name))return toast('Enter a product name, up to 120 characters. SKU is generated automatically if needed.','err');
   if(barcode&&!/^[A-Za-z0-9._-]{1,80}$/.test(barcode))return toast('Barcode must use letters, numbers, dots, dashes or underscores.','err');
   if(![cost,price,stock,reorder].every(Number.isFinite)||cost<0||price<0||!Number.isSafeInteger(stock)||stock<0||!Number.isSafeInteger(reorder)||reorder<0)return toast('Enter valid non-negative prices and whole stock quantities.','err');
   if(DB.inventory.some(i=>i.store===store&&i.sku===sku&&i.id!==id))return toast('This SKU already exists in the selected store. Edit its record instead.','err');
-  if(barcode&&(CATALOGUE.some(p=>p.sku!==sku&&barcodeOf(p)===barcode)||DB.inventory.some(i=>i.sku!==sku&&eCode(i)===barcode)))return toast('Barcode is already assigned to another SKU.','err');
+  if(barcode&&(CATALOGUE.some(p=>p.sku!==sku&&(DB.clean?(p.barcode||p.sku):barcodeOf(p))===barcode)||DB.inventory.some(i=>i.sku!==sku&&eCode(i)===barcode)))return toast('Barcode is already assigned to another SKU.','err');
   const p=cat(sku);
   if(p&&barcode&&p.barcode&&p.barcode!==barcode&&!id)return toast('This SKU has a different registered barcode. Use a new SKU.','err');
   if(!p)CATALOGUE.push({sku,name,cat:category,cost,price,pack:12,shelf:180,sup,base:0,dow:DOW_FLAT,cover:10,barcode:barcode||undefined});
@@ -2990,10 +3041,11 @@ async function saveProduct(id){
     Object.assign(it,{name,cat:category,sup,stock,reorder,cost,price,barcode:barcode||p?.barcode});
     if(delta)ledgerAdd(it,'Stock adjustment',delta,'Product record updated');
   }else{
-    const it={id:store+'-'+sku+'-'+Date.now(),name,sku,cat:category,store,sup,stock,reorder,cost,price,barcode:barcode||p?.barcode,pack:12,shelf:180,lastRestock:TODAY,expiry:addDays(TODAY,180),recent:0};
+    const it={id:store+'-'+sku+'-'+Date.now(),name,sku,cat:category,store,sup,stock,reorder,cost,price,barcode:barcode||p?.barcode,pack:12,shelf:180,lastRestock:new Date(),expiry:addDays(new Date(),180),recent:0};
     DB.inventory.unshift(it);DB.sales[store+'|'+sku]=DB.sales[store+'|'+sku]||[];ssHistoryStart(store,sku);
     ledgerAdd(it,'Opening stock',stock,'Product registered');
   }
+  ssHistoryStart(store,sku);
   const addToCart=ssRegisterForPOS;ssRegisterForPOS=false;
   closeModal();renderNav();render();const saved=await ssSave();if(!saved)return toast('Product not yet persisted. Retry saving before selling.','err');toast(id?'Product updated':'Product registered on this device');
   if(addToCart&&stock>0){E.q='';eAdd(sku);ssFocusScan();}
@@ -3462,6 +3514,7 @@ function quotes(){
   return rows.sort((a,b)=>b.score-a.score);
 }
 function pagePurchasing(){
+  if(DB.clean)return pageHead('Purchase optimisation','Supplier quotes are not connected for real stock.')+'<div class="notice">Sample supplier comparisons are disabled. Use Smart Replenishment and Purchase Orders for your actual catalogue.</div>';
   const R=quotes(), W=R[0], run=R[1], cheap=[...R].sort((a,b)=>a.basket-b.basket)[0], mode=S.poMode||'bal';
   const when=r=>r.days===1?'Tomorrow':addDays(TODAY,r.days).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
   let why=[];
@@ -3495,7 +3548,7 @@ function aiSummary(){
   const P=pending(), E=expRows().filter(r=>r.risk!=='Low'&&!DB.ai.ex[r.it.id]), D=deadRows().filter(r=>!DB.ai.ds[r.it.id]), inv=scopedInv();
   const atRisk=new Set([...P.map(r=>r.it.id),...E.map(r=>r.it.id)]);
   const health=Math.round(inv.filter(i=>statusOf(i)==='Healthy').length/Math.max(1,inv.length)*100);
-  const q=quotes(), sv=(q.find(x=>x.q.sup==='SUP-03').total-q[0].total)*4;
+  const q=DB.clean?[]:quotes(), sv=q.length?(q.find(x=>x.q.sup==='SUP-03').total-q[0].total)*4:0;
   const margin=sum(P.filter(r=>r.cover<2).map(r=>r.pd*(r.it.price-r.it.cost)*2));
   const sav=margin+sum(E.map(r=>r.waste*.65))+sum(D.map(r=>r.val*.55))+Math.max(0,sv);
   return {P,E,D,atRisk,health,sav,val:sum(P.map(r=>recQty(r)*r.it.cost)),dv:sum(D.map(r=>r.val)),ev:sum(E.map(r=>r.waste))};
@@ -3593,7 +3646,7 @@ async function ssLocalWrite(raw,receipt,restore){
  });
 }
 const eInv=(store,sku)=>DB.inventory.find(i=>i.store===store&&i.sku===sku);
-const eCode=it=>it.barcode||barcodeOf(cat(it.sku)||{sku:it.sku});
+const eCode=it=>it.barcode||cat(it.sku)?.barcode||(DB.clean?it.sku:barcodeOf(cat(it.sku)||{sku:it.sku}));
 function eApply(s,sign){ // sign +1 sale, -1 reversal
   s.lines.forEach(l=>{const it=eInv(s.store,l.sku);if(!it)return;
     it.stock-=sign*l.qty;
@@ -3623,7 +3676,7 @@ async function eInit(){
  try{
   const local=await ssReadLocal();let raw=local.raw;
   if(!raw){try{raw=localStorage.getItem(SS_STATE_KEY);}catch(e){}}
-  ssRestore(raw);E.sales=local.receipts;ssEnsureCatalogue();
+  ssRestore(raw);E.sales=local.receipts;if(!raw&&!E.sales.length)ssBlankWorkspace();ssEnsureCatalogue();
   E.sales.sort((a,b)=>a.ts-b.ts).forEach(s=>{
    const previous=ssApplied[s.id]===true,active=!s.voided;
    if(previous!==active)eApply(s,active?1:-1);
@@ -3966,7 +4019,8 @@ function todayGreen(g){
     <div class="tday-ok">No order required</div></div>`;
 }
 function pageToday(){
-  const D=todayData(), h=AI_NOW.getHours();
+  if(DB.clean&&!DB.inventory.length)return pageHead('Welcome to SmartStock','Your real workspace starts at zero.')+'<div class="panel"><div class="panel-body"><h3>Add your first product</h3><p>0 products · 0 stock · 0 demo sales</p><div class="row" style="flex-wrap:wrap"><button class="btn primary" data-act="add-product">Add product</button><button class="btn" data-act="import-csv">Import inventory CSV</button></div></div></div>';
+  const D=todayData(), h=DB.clean?new Date().getHours():AI_NOW.getHours();
   const pend=D.reds.filter(r=>!r.approved), done=D.reds.length-pend.length;
   const val=sum(pend.map(r=>recQty(r)*r.it.cost));
   const rank=r=>(r.approved?2:0)+((r.st.surge>=.15&&r.cover<1.5)?0:1);
@@ -3976,7 +4030,7 @@ function pageToday(){
   const sum1=pend.length?`<b>${pend.length} ${pend.length===1?'thing needs':'things need'} you today.</b> ${D.yellow.length?D.yellow.length+' to keep an eye on. ':''}${D.green.length} ${D.green.length===1?'product is':'products are'} fine.`
     :`<b>Nothing needs ordering right now.</b> ${D.yellow.length?D.yellow.length+' to keep an eye on. ':''}${D.green.length} products are fine.`;
   return pageHead(`Good ${h<12?'morning':h<17?'afternoon':'evening'}`,
-      `${TODAY.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})} · ${S.store==='ALL'?'all stores':storeOf(S.store).name}`,
+      `${(DB.clean?new Date():TODAY).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})} · ${S.store==='ALL'?'all stores':storeOf(S.store).name}`,
       `<button class="btn" data-nav="overview">Sales &amp; reports</button>`)+
   `${flowStrip()}<div class="tday-sum">${sum1}</div>
    <section class="tday-sec"><div class="tday-h red"><span>🔴</span><h2>Action required</h2><em>${pend.length}</em>
