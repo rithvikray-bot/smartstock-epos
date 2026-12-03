@@ -71,6 +71,9 @@ module.exports=async(req,res)=>{
  try{
   await schema();
   if(req.method==='POST'){const b=typeof req.body==='string'?JSON.parse(req.body):req.body;return res.status(200).json(await write(b))}
+  if(req.query?.report==='revision'){
+   const q=await db().query('SELECT revision FROM ss_workspace WHERE id=1');return res.status(200).json(q.rows[0]);
+  }
   if(req.query?.report==='daily'){
    const q=await db().query("SELECT sale_date::text,store_id,transactions::int,revenue_pence::text,voids::int FROM ss_daily_sales ORDER BY sale_date DESC,store_id LIMIT 3660");
    return res.status(200).json({days:q.rows});
