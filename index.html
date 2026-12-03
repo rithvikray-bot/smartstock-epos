@@ -781,10 +781,19 @@ function badgeClass(st){
 function daysToExpiry(it){ return Math.round((it.expiry-TODAY)/dayMs); }
 
 /* ---------- stock ledger ---------- */
-const OPEN_PO_STATUSES = ['Draft','Pending Approval','Approved'];
-function onOrderUnits(store,sku){
-  return sum(DB.pos.filter(p=>p.store===store && OPEN_PO_STATUSES.includes(p.status))
-    .flatMap(p=>p.lines.filter(l=>l.sku===sku).map(l=>l.qty)));
+const OPEN_PO_STATUSES=['Draft','Pending Approval','Approved','Partially received'];
+const INBOUND_STATUSES=['Approved','Partially received'];
+function poRemaining(l){return Math.max(0,Number(l.qty)-Number(l.received||0));}
+function inboundLines(store,sku){
+ return DB.pos.filter(p=>p.store===store&&INBOUND_STATUSES.includes(p.status)).flatMap(p=>p.lines.filter(l=>l.sku===sku&&poRemaining(l)>0).map(l=>({po:p,line:l,qty:poRemaining(l),eta:p.eta?new Date(p.eta):addDays(p.date,supplier(p.sup).lead)})));
+}
+function onOrderUnits(store,sku){return sum(inboundLines(store,sku).map(x=>x.qty));}
+function plannedUnits(store,sku){return sum(DB.pos.filter(p=>p.store===store&&['Draft','Pending Approval'].includes(p.status)).flatMap(p=>p.lines.filter(l=>l.sku===sku).map(poRemaining)));}
+function incomingRisk(it,demand){
+ const entries=inboundLines(it.store,it.sku).sort((a,b)=>a.eta-b.eta),now=new Date();
+ let projected=it.stock,gap=0,previous=now;
+ for(const x of entries){const days=Math.max(0,(x.eta-previous)/86400000);const need=demand*days;gap+=Math.max(0,need-projected);projected=Math.max(0,projected-need)+x.qty;previous=new Date(Math.max(+previous,+x.eta));}
+ return {entries,first:entries[0]||null,gap:Math.ceil(gap),incoming:sum(entries.map(x=>x.qty))};
 }
 function ledgerAdd(it,type,qty,note,ref){
   DB.ledger.unshift({id:'LDG-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)),
@@ -1206,7 +1215,7 @@ function kpiCard(lbl,val,trend,action){
 function filteredInv(){
   let rows = scopedInv();
   const q=S.invSearch.trim().toLowerCase();
-  if(q) rows=rows.filter(r=>r.name.toLowerCase().includes(q)||r.sku.toLowerCase().includes(q)||r.cat.toLowerCase().includes(q));
+  if(q) rows=rows.filter(r=>r.name.toLowerCase().includes(q)||r.sku.toLowerCase().includes(q)||r.cat.toLowerCase().includes(q)||eCode(r).toLowerCase().includes(q));
   if(S.invCat!=='ALL') rows=rows.filter(r=>r.cat===S.invCat);
   if(S.invSup!=='ALL') rows=rows.filter(r=>r.sup===S.invSup);
   if(S.invStatus!=='ALL') rows=rows.filter(r=>statusOf(r)===S.invStatus);
@@ -1221,12 +1230,12 @@ function pageInventory(){
   ${pageHead('Inventory management','Search, filter and maintain product records across your stores.',`
     <button class="btn" data-act="import-csv">Import CSV</button>
     <button class="btn" data-act="export" data-what="inventory">Export</button>
-    <button class="btn primary" data-act="scan">📷 Scan barcode</button>
+    <button class="btn primary" data-act="scan">📷 Scan / receive stock</button>
     <button class="btn primary" data-act="add-product">Add product</button>`)}
   <div class="panel">
     <div class="panel-body" style="border-bottom:1px solid var(--line)">
       <div class="filters">
-        <label class="field grow"><span>Search products</span><input type="text" id="invSearch" placeholder="Product name, SKU or category" value="${esc(S.invSearch)}"></label>
+        <label class="field grow"><span>Search products</span><input type="text" id="invSearch" placeholder="Product name, barcode, SKU or category" value="${esc(S.invSearch)}"></label>
         <label class="field"><span>Category</span><select id="invCat"><option value="ALL">All categories</option>${CATS.map(c=>`<option ${S.invCat===c?'selected':''}>${c}</option>`).join('')}</select></label>
         <label class="field"><span>Supplier</span><select id="invSup"><option value="ALL">All suppliers</option>${SUPPLIERS.map(s=>`<option value="${s.id}" ${S.invSup===s.id?'selected':''}>${s.name}</option>`).join('')}</select></label>
         <label class="field"><span>Stock status</span><select id="invStatus"><option value="ALL">All statuses</option>${['Healthy','Low Stock','Out of Stock','Overstock'].map(s=>`<option ${S.invStatus===s?'selected':''}>${s}</option>`).join('')}</select></label>
@@ -1240,25 +1249,25 @@ function pageInventory(){
       <div class="tiny muted" style="margin-top:12px">${rows.length} of ${scopedInv().length} product records · total value ${money0(sum(rows.map(r=>r.stock*r.cost)))}</div>
     </div>
     ${rows.length? `<div class="tw"><table>
-      <thead><tr><th>Product</th><th>SKU</th><th>Category</th><th>Store</th><th>Current stock</th><th>Reorder point</th><th>Supplier</th><th>Unit cost</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
+      <thead><tr><th>Product</th><th>SKU</th><th>Category</th><th>Store</th><th>Current stock</th><th>Incoming</th><th>Reorder point</th><th>Supplier</th><th>Unit cost</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody>${rows.map(r=>{const st=statusOf(r);return `<tr class="clickable" data-act="open-product" data-id="${r.id}">
         <td><div class="prod-name">${esc(r.name)}</div></td>
         <td class="sku">${r.sku}</td>
         <td class="tiny">${r.cat}</td>
         <td class="tiny">${storeOf(r.store).city}</td>
-        <td class="mono"><b>${r.stock}</b></td>
+        <td class="mono"><b>${r.stock}</b></td><td class="mono">${onOrderUnits(r.store,r.sku)}<small class="muted" style="display:block">${plannedUnits(r.store,r.sku)?plannedUnits(r.store,r.sku)+' draft':''}</small></td>
         <td class="mono muted">${r.reorder}</td>
         <td class="tiny">${supplier(r.sup).name}</td>
         <td class="mono">${money(r.cost)}</td>
         <td><span class="badge ${badgeClass(st)}">${st}</span></td>
         <td style="text-align:right;white-space:nowrap">
-          <button class="btn sm ghost" data-act="edit-product" data-id="${r.id}" data-stop>Edit</button>
+          <button class="btn sm primary" data-act="receive-stock" data-id="${r.id}" data-stop>Receive stock</button> <button class="btn sm ghost" data-act="edit-product" data-id="${r.id}" data-stop>Edit</button>
           <button class="btn sm ghost danger" data-act="delete-product" data-id="${r.id}" data-stop>Delete</button></td></tr>`}).join('')}
       </tbody></table></div>`
      : `<div class="empty"><h4>No products match these filters</h4><p>Try clearing the search box or widening the category and status filters.</p>
         <button class="btn" data-act="clear-filters" style="margin-top:12px">Clear filters</button></div>`}
   </div>
-  ${demoNote('Products, suppliers and stock levels on this page are synthetic demo records. Edits are held in browser memory for the length of this session only.')}`;
+  ${demoNote('Initial catalogue and stock are synthetic demo records. Changes and deliveries are saved in this device’s offline database. Incoming stock is not available for sale until received.')}`;
 }
 
 /* ---------- Product detail ---------- */
@@ -1278,9 +1287,9 @@ function pageProduct(){
   return `
   <button class="btn ghost sm" data-nav="inventory" style="margin-bottom:12px">← Back to inventory</button>
   ${pageHead(esc(it.name),`${it.sku} · ${it.cat} · ${storeOf(it.store).name}`,`
-    <button class="btn" data-act="reconcile-stock" data-id="${it.id}">Reconcile stock</button>
+    <button class="btn primary" data-act="receive-stock" data-id="${it.id}">Receive stock</button><button class="btn" data-act="reconcile-stock" data-id="${it.id}">Reconcile stock</button>
     <button class="btn" data-act="edit-product" data-id="${it.id}">Edit product</button>
-    <button class="btn primary" data-act="create-po-from" data-id="${it.id}">Create purchase order</button>`)}
+    <button class="btn primary" data-act="manual-product-po" data-id="${it.id}">Create purchase order</button>`)}
 
   <div class="grid" style="grid-template-columns:300px 1fr;align-items:start">
     <div class="grid" style="gap:16px">
@@ -1288,7 +1297,7 @@ function pageProduct(){
         <div class="imgph" style="margin-bottom:14px">Product image</div>
         <div class="spread" style="margin-bottom:10px"><span class="badge ${badgeClass(st)}">${st}</span>
           ${dte<=Math.max(3,it.shelf*0.18)?`<span class="badge b-exp">Expiry risk</span>`:''}</div>
-        <div class="stat-line"><span class="muted">Current stock</span><b>${it.stock} units</b></div>
+        <div class="stat-line"><span class="muted">Current stock</span><b>${it.stock} units</b></div>${ssInboundCard(it)}
         <div class="stat-line"><span class="muted">Reorder point</span><b>${it.reorder} units</b></div>
         <div class="stat-line"><span class="muted">Unit cost</span><b>${money(it.cost)}</b></div>
         <div class="stat-line"><span class="muted">Retail price</span><b>${money(it.price)}</b></div>
@@ -1883,7 +1892,7 @@ function pageSuppliers(){
 /* ---------- Purchase orders ---------- */
 function poTotal(po){ return sum(po.lines.map(l=>l.qty*l.cost)); }
 function pageOrders(){
-  const tabs=['Draft','Pending Approval','Approved','Received','Cancelled'];
+  const tabs=['Draft','Pending Approval','Approved','Partially received','Received','Cancelled'];
   const list=DB.pos.filter(p=>p.status===S.poTab && (S.store==='ALL'||p.store===S.store));
   return `
   ${pageHead('Purchase orders','Draft, approve and receive orders against your demo suppliers.',`
@@ -1892,20 +1901,20 @@ function pageOrders(){
     <div class="tabs">${tabs.map(t=>{const n=DB.pos.filter(p=>p.status===t&&(S.store==='ALL'||p.store===S.store)).length;
       return `<button class="tab ${S.poTab===t?'on':''}" data-act="po-tab" data-v="${t}">${t}${n?` (${n})`:''}</button>`}).join('')}</div>
     ${list.length? `<div class="tw"><table>
-      <thead><tr><th>Order ID</th><th>Supplier</th><th>Store</th><th>Date</th><th>Products</th><th>Units</th><th>Total cost</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
+      <thead><tr><th>Order ID</th><th>Supplier</th><th>Store</th><th>Date</th><th>Products</th><th>Ordered</th><th>Outstanding</th><th>Arrival</th><th>Total cost</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody>${list.map(p=>`<tr class="clickable" data-act="po-detail" data-id="${p.id}">
         <td class="prod-name mono">${p.id}</td>
         <td class="tiny">${supplier(p.sup).name}</td>
         <td class="tiny">${storeOf(p.store).city}</td>
         <td class="tiny mono">${fmtDate(p.date)}</td>
         <td class="mono">${p.lines.length}</td>
-        <td class="mono">${sum(p.lines.map(l=>l.qty))}</td>
+        <td class="mono">${sum(p.lines.map(l=>l.qty))}</td><td class="mono">${INBOUND_STATUSES.includes(p.status)?sum(p.lines.map(poRemaining)):0}</td><td class="tiny">${INBOUND_STATUSES.includes(p.status)?fmtDate(p.eta?new Date(p.eta):addDays(p.date,supplier(p.sup).lead)):'—'}</td>
         <td class="mono"><b>${money(poTotal(p))}</b></td>
         <td><span class="badge ${p.status==='Received'?'b-healthy':p.status==='Cancelled'?'b-out':p.status==='Approved'?'b-exp':'b-neutral'}">${p.status}</span></td>
         <td style="text-align:right;white-space:nowrap">
           ${p.status==='Draft'?`<button class="btn sm primary" data-act="po-submit" data-id="${p.id}" data-stop>Submit</button>`:''}
           ${p.status==='Pending Approval'?`<button class="btn sm good" data-act="po-approve" data-id="${p.id}" data-stop>Approve</button>`:''}
-          ${p.status==='Approved'?`<button class="btn sm" data-act="po-receive" data-id="${p.id}" data-stop>Mark received</button>`:''}
+          ${INBOUND_STATUSES.includes(p.status)?`<button class="btn sm" data-act="po-receive" data-id="${p.id}" data-stop>Receive delivery</button>`:''}
           <button class="btn sm ghost" data-act="po-detail" data-id="${p.id}" data-stop>Open</button>
           ${['Draft','Pending Approval'].includes(p.status)?`<button class="btn sm ghost danger" data-act="po-cancel" data-id="${p.id}" data-stop>Cancel</button>`:''}
         </td></tr>`).join('')}</tbody></table></div>`
@@ -1915,7 +1924,7 @@ function pageOrders(){
             <button class="btn" data-nav="replenishment">Open replenishment</button>
             <button class="btn primary" data-act="new-po">Create purchase order</button></div></div>`}
   </div>
-  ${demoNote('Purchase orders exist only inside this demo session. Nothing is transmitted to a supplier and no financial transaction takes place.')}`;
+  ${demoNote('Orders are saved locally. Approved orders represent expected inbound stock, not shelf stock. Supplier contact and delivery confirmation are manual.')}`;
 }
 
 function poDetail(id){
@@ -1927,13 +1936,13 @@ function poDetail(id){
       <div class="kpi"><div class="lbl">Status</div><div style="margin-top:6px"><span class="badge ${po.status==='Received'?'b-healthy':po.status==='Cancelled'?'b-out':'b-exp'}">${po.status}</span></div></div>
       <div class="kpi"><div class="lbl">Total cost</div><div class="val" style="font-size:22px">${money(poTotal(po))}</div></div>
       <div class="kpi"><div class="lbl">Units</div><div class="val" style="font-size:22px">${sum(po.lines.map(l=>l.qty))}</div></div>
-      <div class="kpi"><div class="lbl">Expected delivery</div><div class="val" style="font-size:16px;margin-top:6px">${fmtDate(addDays(po.date,s.lead))}</div></div>
+      <div class="kpi"><div class="lbl">Expected delivery</div><div class="val" style="font-size:16px;margin-top:6px">${fmtDate(po.eta?new Date(po.eta):addDays(po.date,s.lead))}</div></div>
     </div>
-    <div class="tw" style="border:1px solid var(--line)"><table><thead><tr><th>Product</th><th>SKU</th><th>Quantity</th><th>Unit cost</th><th>Line total</th>${po.status==='Draft'?'<th></th>':''}</tr></thead>
+    <div class="tw" style="border:1px solid var(--line)"><table><thead><tr><th>Product</th><th>SKU</th><th>Quantity</th><th>Received</th><th>Remaining</th><th>Unit cost</th><th>Line total</th>${po.status==='Draft'?'<th></th>':''}</tr></thead>
     <tbody>${po.lines.map((l,i)=>`<tr>
       <td class="prod-name">${esc(l.name)}</td><td class="sku">${l.sku}</td>
       <td>${po.status==='Draft'?`<input type="number" value="${l.qty}" min="0" style="width:88px" data-act="po-qty" data-id="${po.id}" data-i="${i}">`:`<span class="mono">${l.qty}</span>`}</td>
-      <td class="mono">${money(l.cost)}</td><td class="mono"><b>${money(l.qty*l.cost)}</b></td>
+      <td class="mono">${l.received??(po.status==='Received'?l.qty:0)}</td><td class="mono">${['Received','Cancelled'].includes(po.status)?0:poRemaining(l)}</td><td class="mono">${money(l.cost)}</td><td class="mono"><b>${money(l.qty*l.cost)}</b></td>
       ${po.status==='Draft'?`<td><button class="btn sm ghost danger" data-act="po-remove" data-id="${po.id}" data-i="${i}">Remove</button></td>`:''}
     </tr>`).join('')}</tbody></table></div>
     ${po.status==='Draft'?`<button class="btn sm" style="margin-top:12px" data-act="po-add-line" data-id="${po.id}">Add product</button>`:''}
@@ -1941,7 +1950,7 @@ function poDetail(id){
     foot:`<button class="btn" data-act="close-modal">Close</button>
       ${po.status==='Draft'?`<button class="btn" data-act="po-save" data-id="${po.id}">Save draft</button><button class="btn primary" data-act="po-submit" data-id="${po.id}">Submit for approval</button>`:''}
       ${po.status==='Pending Approval'?`<button class="btn good" data-act="po-approve" data-id="${po.id}">Approve order</button>`:''}
-      ${po.status==='Approved'?`<button class="btn primary" data-act="po-receive" data-id="${po.id}">Mark as received</button>`:''}`});
+      ${INBOUND_STATUSES.includes(po.status)?`<button class="btn" onclick="ssEtaModal('${po.id}')">Update arrival</button><button class="btn primary" data-act="po-receive" data-id="${po.id}">Receive delivery</button>`:''}`});
 }
 
 /* ---------- Waste & expiry ---------- */
@@ -2370,6 +2379,8 @@ document.addEventListener('click',e=>{
     case 'save-product': saveProduct(el.dataset.editing||null); break;
     case 'scan': scanModal(); break;
     case 'save-quick-receive': saveQuickReceive(id); break;
+    case 'receive-stock': {const it=DB.inventory.find(i=>i.id===id);if(it)quickReceiveModal(id,eCode(it));break;}
+    case 'manual-product-po': ssProductPoModal(id);break;
     case 'delete-product': {
       const it=DB.inventory.find(i=>i.id===id);
       modal({title:'Delete this product record?',sub:`${it.name} · ${storeOf(it.store).name}`,
@@ -2450,12 +2461,7 @@ document.addEventListener('click',e=>{
     case 'po-save': closeModal(); render(); toast('Draft saved'); break;
     case 'po-submit': setPo(id,'Pending Approval','Order submitted for approval'); break;
     case 'po-approve': setPo(id,'Approved','Order approved — no supplier contacted'); break;
-    case 'po-receive': {
-      const po=DB.pos.find(p=>p.id===id);
-      po.lines.forEach(l=>{const it=DB.inventory.find(i=>i.store===po.store&&i.sku===l.sku);
-        if(it){ it.stock+=l.qty; it.lastRestock=TODAY; it.expiry=addDays(TODAY,Math.round(it.shelf*0.9));
-          ledgerAdd(it,'Delivery received',l.qty,`Received against ${po.id} from ${supplier(po.sup).name}.`,po.id); }});
-      setPo(id,'Received','Goods received and stock levels updated'); break; }
+    case 'po-receive': ssReceivePoModal(id); break;
     case 'po-cancel': setPo(id,'Cancelled','Order cancelled'); break;
     case 'new-po': newPoModal(); break;
     case 'new-po-confirm': createPo(); break;
@@ -2523,7 +2529,7 @@ document.addEventListener('change',e=>{
 
 /* ---------- actions ---------- */
 function setPo(id,status,msg){
-  const po=DB.pos.find(p=>p.id===id); po.status=status; S.poTab=status;
+  const po=DB.pos.find(p=>p.id===id);if(!po)return;if(status==='Approved'){if(!po.lines.length||po.lines.some(l=>!Number.isSafeInteger(l.qty)||l.qty<1||!eInv(po.store,l.sku)))return toast('Order needs valid quantities and existing product records at this store.','err');po.eta=addDays(new Date(),supplier(po.sup).lead);po.approvedAt=new Date();}po.status=status; S.poTab=status;
   closeModal(); render(); renderNav(); toast(msg);
 }
 function addToPO(ids){
@@ -2531,7 +2537,7 @@ function addToPO(ids){
   ids.forEach(id=>{
     const it=DB.inventory.find(i=>i.id===id); if(!it) return;
     const rec=recommend(it); if(!rec) return;
-    const qty=DB.decisions[id+'|qty']!==undefined?DB.decisions[id+'|qty']:rec.qty;
+    const qty=Math.max(0,(DB.decisions[id+'|qty']!==undefined?DB.decisions[id+'|qty']:rec.qty)-plannedUnits(it.store,it.sku));
     if(qty<=0) return;
     const key=it.sup+'|'+it.store; (groups[key]=groups[key]||[]).push({sku:it.sku,name:it.name,qty,cost:it.cost});
     DB.decisions[id]='ordered';
@@ -2639,23 +2645,86 @@ function handleScan(code){
   productModal(null,{sku,name:'',cat:CATS[0],cost:0.50,price:1.00,sup:SUPPLIERS[0].id,store,barcode:code});
   toast('New barcode — fill in the product details to add it');
 }
+function ssDay(d=new Date()){return d.toISOString().slice(0,10);}
+function ssInboundCard(it){
+ const daily=aiStats(it).pred||0,R=incomingRisk(it,daily);
+ const requests=(DB.missedDemand||[]).filter(x=>x.store===it.store&&x.sku===it.sku&&x.ts>=Date.now()-30*86400000);
+ return '<div class="stat-line"><span class="muted">Incoming (approved)</span><b>'+R.incoming+' units</b></div><div class="stat-line"><span class="muted">Draft / unapproved</span><b>'+plannedUnits(it.store,it.sku)+' units</b></div><div class="stat-line"><span class="muted">Next expected arrival</span><b>'+(R.first?fmtDate(R.first.eta):'Not scheduled')+'</b></div>'+(R.gap?'<div class="notice" style="margin:8px 0">Estimated demand not covered before inbound deliveries: '+R.gap+' units. Review delivery timing or an alternative supplier. Estimate uses existing forecast, not confirmed lost sales.</div>':'')+'<div class="stat-line"><span class="muted">Recorded unmet requests (30d)</span><b>'+sum(requests.map(x=>x.qty))+'</b></div>';
+}
+function ssProductPoModal(id){
+ const it=DB.inventory.find(i=>i.id===id);if(!it)return;
+ const rec=recommend(it),qty=Math.max(1,rec?.qty||it.pack||12);
+ modal({title:'Order '+esc(it.name),sub:'Create a draft even when the product has no sales history.',body:'<label class="field"><span>Quantity in units</span><input id="ssOrderQty" type="number" min="1" step="1" value="'+qty+'"></label><label class="field"><span>Supplier</span><select id="ssOrderSup">'+SUPPLIERS.map(s=>'<option value="'+s.id+'" '+(s.id===it.sup?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><p class="muted">Draft stock is not counted as incoming until approved.</p>',foot:'<button class="btn primary" onclick="ssCreateProductPo(\''+id+'\')">Create draft</button>'});
+}
+async function ssCreateProductPo(id){
+ if(!ssReady||ssBusy)return;const it=DB.inventory.find(i=>i.id===id),qty=Number($('#ssOrderQty')?.value),sup=$('#ssOrderSup')?.value;
+ if(!it||!supplier(sup)||!Number.isSafeInteger(qty)||qty<1)return toast('Enter a valid whole quantity.','err');
+ DB.pos.unshift({id:'PO-'+String(++DB.seq),store:it.store,sup,status:'Draft',date:new Date(),lines:[{sku:it.sku,name:it.name,qty,cost:it.cost,received:0}]});
+ closeModal();S.poTab='Draft';go('orders');if(await ssSave())toast('Draft order saved. Approve once confirmed.');
+}
+function ssEtaModal(id){
+ const p=DB.pos.find(x=>x.id===id);if(!p||!INBOUND_STATUSES.includes(p.status))return;
+ modal({title:'Update expected delivery',sub:esc(id),body:'<label class="field"><span>Expected arrival date</span><input type="date" id="ssEta" value="'+ssDay(p.eta?new Date(p.eta):addDays(p.date,supplier(p.sup).lead))+'"></label>',foot:'<button class="btn primary" onclick="ssSaveEta(\''+id+'\')">Save date</button>'});
+}
+async function ssSaveEta(id){
+ const p=DB.pos.find(x=>x.id===id),value=$('#ssEta')?.value;if(!p||!value||!INBOUND_STATUSES.includes(p.status)||ssBusy)return;
+ const date=new Date(value+'T12:00:00');if(!Number.isFinite(+date))return toast('Enter valid delivery date.','err');
+ p.eta=date;closeModal();render();await ssSave();
+}
 function quickReceiveModal(id,code){
-  const it=DB.inventory.find(i=>i.id===id); const p=cat(it.sku);
-  modal({title:'Scanned: '+it.name,sub:`${it.sku} · ${storeOf(it.store).name} · barcode ${esc(code)}`,
-    body:`<p class="muted" style="margin-top:0">Currently <b>${it.stock}</b> units on hand. Enter the quantity to add — from a delivery, or restocking the shelf.</p>
-      <label class="field" style="max-width:200px"><span>Quantity to add</span><input type="number" id="qrQty" value="${p?p.pack:12}" min="1"></label>`,
-    foot:`<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="save-quick-receive" data-id="${id}">Add to stock</button>`});
-  const qty=$('#qrQty'); if(qty){ qty.focus(); qty.select(); }
+ const it=DB.inventory.find(i=>i.id===id);if(!it)return;
+ const incoming=inboundLines(it.store,it.sku);
+ modal({title:'Receive stock · '+esc(it.name),sub:esc(code)+' · '+esc(storeOf(it.store).name),body:'<p>On hand: <b>'+it.stock+'</b> · Incoming: <b>'+onOrderUnits(it.store,it.sku)+'</b></p><label class="field"><span>Match delivery to purchase order</span><select id="qrPo">'+incoming.map(x=>'<option value="'+esc(x.po.id)+'|'+x.po.lines.indexOf(x.line)+'">'+esc(x.po.id)+' · '+x.qty+' outstanding</option>').join('')+'<option value="">Unplanned delivery / cash & carry</option></select></label><label class="field"><span>Actual units received</span><input id="qrQty" type="number" step="1" min="1" value="'+(incoming[0]?.qty||it.pack||12)+'"></label><label class="field"><span>Delivery note / invoice reference</span><input id="qrRef" maxlength="80" placeholder="Required — e.g. INV-1024"></label><label class="field"><span>Best-before (optional)</span><input id="qrExpiry" type="date"></label><p class="tiny muted">Only enter goods physically received. Do not receive the same invoice twice for a product. For shelf refill from your own backroom, do not add stock again.</p>',foot:'<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="save-quick-receive" data-id="'+esc(id)+'">Confirm receipt</button>'});
+}
+function ssReceivePoModal(id){
+ const po=DB.pos.find(p=>p.id===id);if(!po||!INBOUND_STATUSES.includes(po.status))return;
+ modal({wide:true,title:'Receive delivery · '+esc(id),sub:esc(supplier(po.sup).name),body:'<p class="muted">Enter the units physically delivered now. Shortages remain outstanding.</p><label class="field"><span>Delivery note / invoice reference</span><input id="ssDeliveryRef" maxlength="80" required></label><div class="tw"><table><thead><tr><th>Product</th><th>Ordered</th><th>Previously received</th><th>Outstanding</th><th>Receive now</th></tr></thead><tbody>'+po.lines.map((l,i)=>'<tr><td>'+esc(l.name)+'</td><td>'+l.qty+'</td><td>'+(l.received||0)+'</td><td>'+poRemaining(l)+'</td><td><input id="ssReceive'+i+'" type="number" min="0" max="'+poRemaining(l)+'" step="1" value="'+poRemaining(l)+'" style="width:90px"></td></tr>').join('')+'</tbody></table></div>',foot:'<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" onclick="ssConfirmPoDelivery(\''+id+'\')">Confirm actual delivery</button>'});
+}
+function ssApplyDelivery(po,items,ref){
+ if(!ref||ref.length>80)throw Error('Enter a delivery note or invoice reference.');
+ if(!items.length)throw Error('Enter at least one positive quantity.');
+ const valid=items.map(x=>{
+  const it=DB.inventory.find(i=>i.id===x.id);if(!it||!Number.isSafeInteger(x.qty)||x.qty<1)throw Error('Invalid product or quantity.');
+  if(po&&(!INBOUND_STATUSES.includes(po.status)||po.store!==it.store||po.lines[x.index]?.sku!==it.sku||x.qty>poRemaining(po.lines[x.index])))throw Error('Quantity exceeds outstanding order or order is closed.');
+  return {...x,it};
+ });
+ const seen=new Set();
+ for(const x of valid){const k=x.it.store+'|'+x.it.sku;if(seen.has(k))throw Error('Duplicate SKU in delivery. Receive each SKU once.');seen.add(k);
+ if((DB.deliveries||[]).some(d=>d.store===x.it.store&&d.sku===x.it.sku&&d.ref.toLowerCase()===ref.toLowerCase()))throw Error('This delivery reference was already recorded for '+x.it.name+'.');}
+ DB.deliveries=DB.deliveries||[];
+ for(const x of valid){
+  const was=x.it.stock;x.it.stock+=x.qty;x.it.lastRestock=new Date();
+  if(x.expiry){const d=new Date(x.expiry+'T12:00:00');if(Number.isFinite(+d))x.it.expiry=was===0?d:new Date(Math.min(+x.it.expiry,+d));}
+  if(po){const l=po.lines[x.index];l.received=(l.received||0)+x.qty;}
+  DB.deliveries.push({store:x.it.store,sku:x.it.sku,qty:x.qty,ref,po:po?.id||null,ts:Date.now(),expiry:x.expiry||null});
+  ledgerAdd(x.it,'Delivery received',x.qty,'Delivery '+ref+(po?' against '+po.id:' (unplanned)'),po?.id||ref);
+  DB.ledger[0].date=new Date();
+  if(DB.ai.ok[x.it.id]&&!DB.pos.some(p=>p.id===DB.ai.ok[x.it.id].po&&INBOUND_STATUSES.includes(p.status)))delete DB.ai.ok[x.it.id];
+ }
+ if(po){po.status=po.lines.every(l=>poRemaining(l)===0)?'Received':'Partially received';if(po.status==='Received'){po.receivedAt=new Date();for(const x of valid){if(DB.ai.ok[x.it.id]?.po===po.id)delete DB.ai.ok[x.it.id];delete DB.ai.q[x.it.id];if(DB.decisions[x.it.id]==='ordered')delete DB.decisions[x.it.id];delete DB.decisions[x.it.id+'|qty'];}}}
+}
+async function ssSaveDelivery(po,items,ref){
+ if(!ssReady||ssBusy)return;ssBusy=true;const before=ssRaw();
+ try{await ssQueue;ssApplyDelivery(po,items,ref);const raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBusy=false;ssScheduleCloud();closeModal();if(po)S.poTab=po.status;renderNav();render();toast('Delivery saved · stock and outstanding quantities updated');}
+ catch(e){ssRestore(before);ssBusy=false;toast(esc(e.message),'err');}
 }
 async function saveQuickReceive(id){
-  if(!ssReady||ssBusy)return toast('Device storage not ready.','err');
-  const it=DB.inventory.find(i=>i.id===id);
-  const qty=Number($('#qrQty').value);if(!Number.isSafeInteger(qty)||qty<1)return toast('Enter a positive whole quantity.','err');
-  it.stock+=qty; it.lastRestock=TODAY;
-  ledgerAdd(it,'Delivery received',qty,'Received via barcode scan — quick receive at the shelf.');
-  closeModal(); renderNav(); render(); if(await ssSave())toast(`+${qty} units added to ${it.name}`);
+ const v=$('#qrPo')?.value||'',parts=v.split('|'),po=v?DB.pos.find(p=>p.id===parts[0]):null;
+ if(v&&!po)return toast('Order not found.','err');
+ return ssSaveDelivery(po,[{id,index:Number(parts[1]),qty:Number($('#qrQty').value),expiry:$('#qrExpiry').value}],$('#qrRef').value.trim());
 }
-
+async function ssConfirmPoDelivery(id){
+ const po=DB.pos.find(p=>p.id===id);if(!po)return;
+ const items=po.lines.map((l,i)=>({id:eInv(po.store,l.sku)?.id,index:i,qty:Number($('#ssReceive'+i)?.value)}));
+ if(items.some(x=>!Number.isSafeInteger(x.qty)||x.qty<0))return toast('Use whole non-negative quantities.','err');
+ return ssSaveDelivery(po,items.filter(x=>x.qty>0),$('#ssDeliveryRef').value.trim());
+}
+async function ssRecordMissed(sku){
+ const it=eInv(eStore(),sku);if(!it||it.stock>0||!ssReady||ssBusy)return;
+ if(!confirm('Record one customer request for '+it.name+' that could not be fulfilled? No sale will be created.'))return;
+ DB.missedDemand=DB.missedDemand||[];DB.missedDemand.push({store:it.store,sku:it.sku,qty:1,ts:Date.now()});
+ if(await ssSave())toast('Unmet request recorded separately from sales.');
+}
 let ssRegisterForPOS=false;
 function productModal(id, prefill){
   ssRegisterForPOS=!!prefill?.pos;
@@ -2947,7 +3016,7 @@ function aiRow(it){
 function aiRecs(){
   const rows=[];
   scopedInv().forEach(it=>{
-    const id=it.id, ok=DB.ai.ok[id]; if(DB.ai.ig[id]) return;
+    const id=it.id, old=DB.ai.ok[id], ok=old&&DB.pos.some(p=>p.id===old.po&&INBOUND_STATUSES.includes(p.status))?old:null; if(DB.ai.ig[id]) return;
     const r=aiRow(it);
     if(ok){ rows.push({...r,approved:ok,q:ok.qty}); return; }
     if(r.flag) rows.push(r);
@@ -2958,7 +3027,7 @@ const recQty=r=>DB.ai.q[r.it.id]!==undefined?DB.ai.q[r.it.id]:r.q;
 const pending=()=>aiRecs().filter(r=>!r.approved);
 
 function aiMakePO(sup,store,lines){
-  const po={id:'PO-2026-'+String(++DB.seq),sup,store,status:'Approved',date:TODAY,lines,ai:true};
+  const po={id:'PO-2026-'+String(++DB.seq),sup,store,status:'Approved',date:new Date(),eta:addDays(new Date(),supplier(sup).lead),lines,ai:true};
   DB.pos.unshift(po); return po;
 }
 function poSuccess(pos){
@@ -2973,7 +3042,7 @@ function poSuccess(pos){
 }
 function aiApprove(ids){
   const g={};
-  ids.forEach(id=>{const r=aiRecs().find(x=>x.it.id===id); if(!r||r.approved) return; const q=recQty(r); if(q<=0) return;
+  ids.forEach(id=>{const r=aiRecs().find(x=>x.it.id===id); if(!r||r.approved) return; const q=Math.max(0,recQty(r)-plannedUnits(r.it.store,r.it.sku)); if(q<=0) return;
     (g[r.it.sup+'|'+r.it.store]=g[r.it.sup+'|'+r.it.store]||[]).push({id,line:{sku:r.it.sku,name:r.it.name,qty:q,cost:r.it.cost}});});
   const pos=Object.entries(g).map(([k,v])=>{const [s,st]=k.split('|'); const po=aiMakePO(s,st,v.map(x=>x.line)); v.forEach(x=>DB.ai.ok[x.id]={po:po.id,qty:x.line.qty}); return po;});
   if(!pos.length){toast('Nothing to approve — quantity is zero','!');return;}
@@ -3291,14 +3360,14 @@ function eTotals(){
 function eResults(){
   const q=E.q.trim().toLowerCase(),st=eStore();
   const rows=DB.inventory.filter(i=>i.store===st&&(!q||i.name.toLowerCase().includes(q)||i.sku.toLowerCase().includes(q)||eCode(i).includes(q))).slice(0,24);
-  return rows.map(it=>{const s=statusOf(it);return `<button class="btn" style="display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;margin-bottom:6px" ${it.stock<=0?'disabled':''} onclick="eAdd('${it.sku}')">
+  return rows.map(it=>{const s=statusOf(it);return `<button class="btn" style="display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;margin-bottom:6px" onclick="${it.stock<=0?`ssRecordMissed('${it.sku}')`:`eAdd('${it.sku}')`}">
    <span><b>${esc(it.name)}</b><br><small class="muted">${it.sku} · ${eCode(it)}</small></span>
-   <span style="text-align:right"><b>${money(it.price)}</b><br><small><span class="badge ${badgeClass(s)}">${s}</span> ${it.stock} in stock</small></span></button>`}).join('')||'<p class="muted">No matching products in this store.</p>';
+   <span style="text-align:right"><b>${money(it.price)}</b><br><small><span class="badge ${badgeClass(s)}">${s}</span> ${it.stock} in stock${it.stock<=0?' · Record unmet request':''}</small></span></button>`}).join('')||'<p class="muted">No matching products in this store.</p>';
 }
 function eAdd(sku,qty=1){
   if(!ssReady)return toast('Local storage is not ready.','err');
   const it=eInv(eStore(),sku),l=E.cart.find(x=>x.sku===sku),n=(l?l.qty:0)+qty;
-  if(n>it.stock){toast(`Only ${it.stock} of ${it.name} in stock`,'err');return}
+  if(n>it.stock){if(it.stock===0){ssRecordMissed(sku);return;}toast(`Only ${it.stock} of ${it.name} in stock`,'err');return}
   l?l.qty=n:E.cart.push({sku,qty,disc:0});render();ssFocusScan();
 }
 function eQty(sku,v){const l=E.cart.find(x=>x.sku===sku),it=eInv(eStore(),sku);v=Math.floor(+v);
