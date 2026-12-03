@@ -3057,7 +3057,7 @@ async function saveProduct(id){
 const SS_PRODUCT_COLUMNS=['sku','name','category','store_id','current_stock','reorder_point','supplier_id','unit_cost','selling_price','barcode','pack_size'];
 const SS_SALES_COLUMNS=['date','sku','store_id','quantity_sold'];
 let ssImportKind='products';
-function ssParseCsv(input){
+function ssParseCsv(input,kind='products'){
  const text=String(input||'').replace(/^\uFEFF/,'');
  if(text.length>2500000)throw Error('CSV is larger than 2.5 MB. Split it into smaller files.');
  const rows=[];let row=[],field='',quoted=false,closed=false;
@@ -3074,7 +3074,7 @@ function ssParseCsv(input){
  if(field||row.length||closed)end();
  if(rows.length<2)throw Error('Include a header and at least one data row.');
  const aliases={product:'name',product_name:'name',item:'name',item_name:'name',description:'name',product_id:'sku',sku_id:'sku',item_code:'sku',product_code:'sku',stock:'current_stock',quantity:'current_stock',qty:'current_stock',stock_quantity:'current_stock',available_stock:'current_stock',price:'selling_price',retail_price:'selling_price',sale_price:'selling_price',cost:'unit_cost',cost_price:'unit_cost',purchase_price:'unit_cost',ean:'barcode',upc:'barcode',barcode_number:'barcode',store:'store_id',supplier:'supplier_id',pack:'pack_size',reorder_level:'reorder_point',minimum_stock:'reorder_point',sales_date:'date',units_sold:'quantity_sold',sold:'quantity_sold'};
- const header=rows.shift().map(x=>{const k=x.toLowerCase().trim().replace(/[\s-]+/g,'_');return aliases[k]||k;});
+ const rawHeader=rows.shift().map(x=>x.toLowerCase().trim().replace(/[\s-]+/g,'_'));const header=rawHeader.map(k=>{const target=kind==='sales'&&['quantity','qty','sales','units'].includes(k)?'quantity_sold':aliases[k]||k;return target!==k&&rawHeader.includes(target)?k:target;});
  if(new Set(header).size!==header.length||header.some(x=>!x||! /^[a-z0-9_]+$/.test(x)))throw Error('Header names must be unique and use letters, numbers or underscores.');
  return {header,rows:rows.map((cells,i)=>{if(cells.length!==header.length)throw Error('Row '+(i+2)+': column count does not match header.');return Object.fromEntries(header.map((name,j)=>[name,cells[j]]));})};
 }
@@ -3084,7 +3084,7 @@ function ssCsvNumber(value,label,integer=false,min=0){
 }
 function ssValidDate(s){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;}
 function ssValidateCsv(text,kind){
- const {header,rows}=ssParseCsv(text),needed=kind==='sales'?['date','quantity_sold']:['name','current_stock','selling_price'];
+ const {header,rows}=ssParseCsv(text,kind),needed=kind==='sales'?['date','quantity_sold']:['name','current_stock','selling_price'];
  if(kind==='sales'&&!header.some(x=>['sku','barcode','name'].includes(x)))throw Error('Include SKU, barcode or product name to match sales to inventory.');
  const missing=needed.filter(c=>!header.includes(c));if(missing.length)throw Error('Missing required columns: '+missing.join(', '));
  const keys=new Set(),skuBarcodes=new Map(),barcodeOwners=new Map();
@@ -3096,8 +3096,8 @@ function ssValidateCsv(text,kind){
   const r=rows[i],row=i+2;try{
    const storeText=(r.store_id||'').trim(),store=STORES.find(s=>s.id.toLowerCase()===storeText.toLowerCase()||s.name.toLowerCase()===storeText.toLowerCase())?.id||(!storeText?(S.store==='ALL'?STORES[0].id:S.store):null);
    if(!store)throw Error('Unknown store: '+storeText+'. Leave blank to use the selected store.');
-   const named=r.name&&DB.inventory.filter(i=>i.store===store&&i.name.toLowerCase()===r.name.toLowerCase());
-   const sku=(kind==='sales'&&!r.sku&&!r.barcode&&named?.length===1)?named[0].sku:ssResolveSku(r.sku,r.name,r.barcode,store);
+   const named=r.name&&DB.inventory.filter(i=>i.store===store&&String(i.name||'').toLowerCase()===r.name.toLowerCase());
+   const sku=(!r.sku&&!r.barcode&&named?.length===1)?named[0].sku:ssResolveSku(r.sku,r.name,r.barcode,store);
    if(kind==='sales'&&!r.sku&&!r.barcode&&named?.length!==1)throw Error('Product name is missing or ambiguous. Use its barcode or SKU.');
    const key=store+'|'+sku,existing=DB.inventory.find(p=>p.sku===sku&&p.store===store);
    if(kind==='sales'){
