@@ -7,6 +7,9 @@
 <title>SmartStock — Smarter Stock. Better Decisions.</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0C1533">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="SmartStock">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <style>
 /* ---------- tokens ---------- */
@@ -476,6 +479,82 @@ tbody tr:hover{background:var(--sunk)}
 .hr-detail{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:14px;margin-top:12px;padding:13px 15px;background:var(--sunk);border:1px solid var(--line);border-radius:var(--r-m)}
 .hr-detail b{font-family:"Plus Jakarta Sans";font-size:17px}
 </style>
+<style>
+
+/* Phone and tablet app layout. Desktop retains the existing layout. */
+.ss-pos-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px;align-items:start}
+.ss-mobile-actions{display:none}
+.ss-cart-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.ss-pos-layout .card{min-width:0}
+@media(max-width:900px){
+ html,body{height:100%;overflow:hidden}
+ #app{height:100%;height:100dvh;max-height:100%;min-width:0;grid-template-columns:minmax(0,1fr)}
+ .main{min-height:0;min-width:0;overflow:hidden}
+ .topbar{padding:8px max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left));gap:6px}
+ .content{min-width:0;overflow:auto;overscroll-behavior:contain;padding-bottom:calc(82px + env(safe-area-inset-bottom,0px))}
+ .tb-right{gap:5px;min-width:0}
+ .topbar .search{min-width:0}
+ .topbar .search input{width:100%;min-width:0}
+ .topbar .tb-right .avatar,.topbar .tb-right .bell{display:none}
+ .topbar .tb-right button{font-size:12px;padding:6px;min-height:44px}
+ .sidebar{width:min(320px,87vw);height:100%;height:100dvh;padding-bottom:env(safe-area-inset-bottom,0px)}
+ .sb-nav{overscroll-behavior:contain}
+ .ss-mobile-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;position:fixed;left:0;right:0;bottom:0;padding:7px max(8px,env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left));background:var(--paper);border-top:1px solid var(--line);z-index:45}
+ .ss-mobile-actions button{display:grid;place-items:center;gap:3px;border:0;background:transparent;color:var(--muted);font-size:11px;font-weight:700;min-height:48px;padding:4px;border-radius:8px}
+ .ss-mobile-actions button.active{background:var(--blue-soft);color:var(--blue)}
+ .ss-mobile-actions svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+ #ssOfflineBadge{display:none!important}
+ .overlay{z-index:110;padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom));}
+ .modal,.modal.wide{width:100%;max-width:100%;max-height:90vh;max-height:calc(100dvh - 22px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))}
+ .modal-body{min-height:0;overscroll-behavior:contain;padding:15px}
+ .modal-head,.modal-foot{padding:12px 15px}
+ .modal-foot{flex-direction:row;flex-wrap:wrap}
+ .modal-foot .btn{width:auto;flex:1 1 120px}
+ #toasts{z-index:150;bottom:calc(65px + env(safe-area-inset-bottom,0px))}
+ input,select,textarea{font-size:16px!important;max-width:100%;min-height:44px}
+ button,.btn{min-height:44px;touch-action:manipulation}
+ .tw,.ss-cart-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
+ .page-head{flex-wrap:wrap;gap:12px}
+ .page-head>.row{flex-wrap:wrap;max-width:100%}
+ .ss-pos-layout{grid-template-columns:minmax(0,1fr)}
+ #epRes{max-height:35vh!important;max-height:35dvh!important;overscroll-behavior:contain}
+ .ss-pos-layout .card{padding:12px!important}
+ .ss-pos-layout #epRes button{white-space:normal;min-height:64px}
+ .ss-pos-layout #epRes button>span{min-width:0;overflow-wrap:anywhere}
+ .ss-cart-scroll table{min-width:420px}
+ .ss-pos-layout #completeSaleBtn{min-height:52px}
+ .ss-product-action{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+}
+@media(max-width:600px){
+ .content{padding:12px 10px calc(85px + env(safe-area-inset-bottom,0px))}
+ .topbar .search{display:none}
+ .topbar .tb-right{margin-left:auto}
+ .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .kpi{min-width:0;overflow-wrap:anywhere}
+ .content .grid[style*="grid-template-columns"]{grid-template-columns:minmax(0,1fr)!important}
+ .modal-body .grid[style*="grid-template-columns"]{grid-template-columns:minmax(0,1fr)!important}
+ .modal-body .grid [style*="grid-column:span 2"]{grid-column:auto!important}
+ .filters{flex-wrap:wrap}
+ .filters .field{min-width:0;flex:1 1 130px}
+ .dropdown{max-width:calc(100vw - 16px);right:8px}
+}
+@media print{
+ body.ss-receipt-print #app,body.ss-receipt-print #overlay,body.ss-receipt-print #toasts,body.ss-receipt-print #ssOfflineBadge{display:none!important}
+ body.ss-receipt-print,html:has(body.ss-receipt-print){height:auto!important;overflow:visible!important;background:white!important}
+ body.ss-receipt-print #printArea{position:static!important;display:block!important;width:100%!important;padding:0!important;color:#000!important;background:white!important}
+ .ss-receipt-paper,.ss-receipt-paper *{color:#000!important;background:white!important;visibility:visible!important}
+ .ss-receipt-paper{font:11px/1.4 monospace!important;margin:0 auto;padding:2mm}
+ .ss-receipt-paper h2,.ss-receipt-paper p{margin:3px 0}
+ .ss-receipt-paper table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:0}
+ .ss-receipt-paper td{padding:4px 0;vertical-align:top;overflow-wrap:anywhere;border:0}
+ .ss-receipt-paper td:last-child{text-align:right;width:34%}
+ .ss-receipt-paper hr{border:0;border-top:1px dashed #000}
+ .ss-receipt-paper .center{text-align:center}
+ .ss-receipt-paper .total{font-size:14px;font-weight:bold}
+}
+
+</style>
+<script src="/zxing.min.js" defer></script>
 </head>
 <body>
 
@@ -524,6 +603,12 @@ tbody tr:hover{background:var(--sunk)}
 
 <div class="overlay" id="overlay" hidden><div class="modal" id="modal"></div></div>
 <div id="toasts"></div>
+<nav class="ss-mobile-actions" id="ssMobileNav" aria-label="Mobile shortcuts">
+<button data-nav="today"><svg viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v11H3zM9 21v-7h6v7"/></svg>Home</button>
+<button data-nav="pos"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 10h18M7 15h3"/></svg>Sell</button>
+<button data-nav="inventory"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 5 9-5M12 12v9"/></svg>Stock</button>
+<button data-nav="saleshist"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM9 12h6M9 17h6"/></svg>Sales</button>
+</nav>
 <div id="printArea" aria-hidden="true"></div>
 
 <script>
@@ -1095,6 +1180,7 @@ const NAV = [
 function renderNav(){
   const k=kpis();
   const counts={replenishment:k.recs,waste:k.expiry,...aiCounts()};
+  document.querySelectorAll('#ssMobileNav [data-nav]').forEach(b=>{const active=b.dataset.nav===S.page;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   $('#sbNav').innerHTML = NAV.map(g=>`
     <div class="sb-group">${g.group}</div>
     ${g.items.map(i=>`<button class="navitem ${S.page===i.id?'active':''}" data-nav="${i.id}">
@@ -1104,7 +1190,7 @@ function renderNav(){
 }
 
 function go(page,opts={}){
-  S.page=page; Object.assign(S,opts);
+  stopCameraScan();S.page=page; Object.assign(S,opts);
   $('#sidebar').classList.remove('open'); $('.scrim').hidden=true;
   renderNav(); render();
   $('#content').scrollTop=0;
@@ -2621,7 +2707,7 @@ function createPo(){
    and press Enter. Scanning either matches an existing product (fast
    "quick receive" of stock) or starts adding a brand-new product.
    ============================================================ */
-let scanStream=null, scanRAF=null, scanMode='inventory';
+let scanStream=null, scanRAF=null, scanMode='inventory',scanGeneration=0,scanTimer=null;
 function barcodeOf(prod){
   if(prod.barcode) return prod.barcode;
   const h=hash(prod.sku);
@@ -2629,7 +2715,7 @@ function barcodeOf(prod){
 }
 function findByBarcode(code){ return CATALOGUE.find(c=>barcodeOf(c)===code); }
 function scanModal(mode='inventory'){
-  scanMode=mode;
+  stopCameraScan();scanMode=mode;
   modal({title:'Scan a barcode',sub:mode==='pos'?'Scan an item to add it to the cart, or register an unknown barcode.':'Add stock to an existing product, or start a new one, in seconds',
     body:`
       <div id="scanCamWrap" style="display:none;margin-bottom:14px">
@@ -2637,41 +2723,67 @@ function scanModal(mode='inventory'){
         <p class="tiny muted" style="margin-top:6px">Hold the barcode steady in front of the camera — it scans automatically.</p>
       </div>
       <button class="btn primary" id="scanCamBtn" style="width:100%;justify-content:center;margin-bottom:14px">📷 Use camera</button>
-      <div class="divider">or</div>
+      <label class="field" style="margin-bottom:10px"><span>Or take a barcode photo / choose an image</span><input type="file" accept="image/*" capture="environment" id="scanPhoto" onchange="ssDecodePhoto(this)"></label><div class="divider">or</div>
       <label class="field" style="margin-top:14px"><span>Scan with a USB / Bluetooth scanner, or type the code</span>
-        <input type="text" id="scanInput" placeholder="Focus here, then scan — or type and press Enter" autocomplete="off" inputmode="numeric"></label>
+        <input type="text" id="scanInput" placeholder="Focus here, then scan — or type and press Enter" autocomplete="off" inputmode="text" enterkeyhint="go"></label>
       <div id="scanStatus" class="notice" style="margin-top:14px;display:none"></div>`,
     foot:`<button class="btn" data-act="close-modal">Cancel</button>`});
-  const input=$('#scanInput'); if(input){ input.focus();
+  const input=$('#scanInput'); if(input){ if(!matchMedia('(pointer:coarse)').matches)input.focus();
     input.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); submitScan(input.value.trim()); }}); }
   const camBtn=$('#scanCamBtn'); if(camBtn) camBtn.addEventListener('click',startCameraScan);
 }
+function ssScanStatus(msg){const status=$('#scanStatus');if(status){status.style.display='block';status.textContent=msg;}}
+function ssDecoder(){
+ const z=window.ZXing;if(!z?.MultiFormatReader)return null;
+ const reader=new z.MultiFormatReader(),hints=new Map();
+ hints.set(z.DecodeHintType.POSSIBLE_FORMATS,[z.BarcodeFormat.EAN_13,z.BarcodeFormat.EAN_8,z.BarcodeFormat.UPC_A,z.BarcodeFormat.UPC_E,z.BarcodeFormat.CODE_128,z.BarcodeFormat.CODE_39,z.BarcodeFormat.QR_CODE]);
+ hints.set(z.DecodeHintType.TRY_HARDER,true);reader.setHints(hints);
+ const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+ return (source,w,h)=>{
+  if(!w||!h||!ctx)return null;
+  const scale=Math.min(1,1280/Math.max(w,h));canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+  ctx.drawImage(source,0,0,canvas.width,canvas.height);
+  const data=ctx.getImageData(0,0,canvas.width,canvas.height).data,gray=new Uint8ClampedArray(canvas.width*canvas.height);
+  for(let i=0,j=0;i<data.length;i+=4,j++)gray[j]=(data[i]+2*data[i+1]+data[i+2])>>2;
+  try{const bitmap=new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,canvas.width,canvas.height)));return reader.decodeWithState(bitmap).getText();}catch(e){return null;}
+ };
+}
 async function startCameraScan(){
-  const status=$('#scanStatus');
-  const showStatus=msg=>{ if(status){ status.style.display='block'; status.innerHTML=msg; } };
-  if(!('BarcodeDetector' in window)){
-    showStatus('<b>Live camera scanning isn\'t supported in this browser.</b> Use the field above with a handheld scanner, or type the barcode in manually.');
-    return;
-  }
-  try{
-    scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
-    const video=$('#scanVideo'); if(!video) return;
-    video.srcObject=scanStream; $('#scanCamWrap').style.display='block'; await video.play();
-    const detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','qr_code']});
-    const loop=async()=>{
-      if(!scanStream) return;
-      try{ const codes=await detector.detect(video);
-        if(codes.length){ submitScan(codes[0].rawValue.trim()); return; } }catch(e){}
-      scanRAF=requestAnimationFrame(loop);
-    };
-    loop();
-  }catch(e){
-    showStatus('<b>Camera access was blocked or unavailable.</b> Use the field above with a handheld scanner, or type the barcode in manually.');
-  }
+ stopCameraScan();const generation=scanGeneration,video=$('#scanVideo');if(!video)return;
+ const fallback=ssDecoder();let native=null;
+ if('BarcodeDetector' in window){try{const wanted=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','qr_code'];const available=await BarcodeDetector.getSupportedFormats();const formats=wanted.filter(f=>available.includes(f));if(formats.length)native=new BarcodeDetector({formats});}catch(e){}}
+ if(generation!==scanGeneration)return;
+ if(!native&&!fallback){ssScanStatus('Barcode decoder unavailable. Refresh online once, or type the barcode.');return;}
+ if(!navigator.mediaDevices?.getUserMedia){ssScanStatus('Camera unavailable. Take a barcode photo or type the code.');return;}
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+  if(generation!==scanGeneration||!video.isConnected){stream.getTracks().forEach(t=>t.stop());return;}
+  scanStream=stream;video.srcObject=stream;$('#scanCamWrap').style.display='block';await video.play();
+  if(generation!==scanGeneration)return;
+  ssScanStatus('Camera ready. Hold one barcode steady in good light.');
+  const tick=async()=>{
+   if(generation!==scanGeneration||!scanStream)return;
+   let code=null;
+   try{if(native&&video.readyState>=2){const codes=await native.detect(video);code=codes[0]?.rawValue;}}catch(e){}
+   if(generation!==scanGeneration)return;
+   if(!code&&fallback&&video.readyState>=2){try{code=fallback(video,video.videoWidth,video.videoHeight);}catch(e){}}
+   if(code){submitScan(String(code).trim());return;}
+   scanTimer=setTimeout(tick,250);
+  };tick();
+ }catch(e){if(generation===scanGeneration){stopCameraScan();ssScanStatus('Camera access unavailable. Allow camera permission, choose a photo, or type the barcode.');}}
+}
+async function ssDecodePhoto(input){
+ const file=input.files?.[0];if(!file)return;stopCameraScan();const generation=scanGeneration;const decode=ssDecoder();
+ if(!decode){ssScanStatus('Photo decoder unavailable. Refresh online once.');return;}
+ const url=URL.createObjectURL(file);
+ try{const img=new Image();img.src=url;await img.decode();if(generation!==scanGeneration)return;const code=decode(img,img.naturalWidth,img.naturalHeight);if(code)submitScan(String(code).trim());else ssScanStatus('No readable barcode found. Try a closer, sharper photo or enter the digits.');}
+ catch(e){if(generation===scanGeneration)ssScanStatus('Could not read the photo. Try a JPG or PNG image.');}
+ finally{URL.revokeObjectURL(url);if(input.isConnected)input.value='';}
 }
 function stopCameraScan(){
-  if(scanRAF) cancelAnimationFrame(scanRAF); scanRAF=null;
-  if(scanStream){ scanStream.getTracks().forEach(t=>t.stop()); scanStream=null; }
+ scanGeneration++;if(scanRAF)cancelAnimationFrame(scanRAF);scanRAF=null;if(scanTimer)clearTimeout(scanTimer);scanTimer=null;
+ if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null;}
+ const v=$('#scanVideo');if(v){v.pause();v.srcObject=null;}const wrap=$('#scanCamWrap');if(wrap)wrap.style.display='none';
 }
 function submitScan(code){
   if(!code) return;
@@ -3425,7 +3537,7 @@ function eQty(sku,v){const l=E.cart.find(x=>x.sku===sku),it=eInv(eStore(),sku);v
   if(!(v>=1)){E.cart=E.cart.filter(x=>x!==l);return render()}
   if(v>it.stock){toast(`Only ${it.stock} in stock`,'err');v=it.stock}l.qty=v;render()}
 function eDisc(sku,v){E.cart.find(x=>x.sku===sku).disc=clamp(+v||0,0,100);render()}
-function ssFocusScan(){const q=$('#epQ');if(q&&$('#overlay').hidden){q.focus();q.select();}}
+function ssFocusScan(force=false){const q=$('#epQ');if(q&&$('#overlay').hidden&&(force||!matchMedia('(pointer:coarse)').matches)){q.focus();q.select();}}
 function eScan(raw){
   const q=String(raw).trim();if(!q)return;
   if(!ssReady)return toast('Local data is not ready. Billing is disabled.','err');
@@ -3463,11 +3575,11 @@ function pagePOS(){
    <td><input type="number" min="0" max="100" value="${l.disc}" style="width:52px" onchange="eDisc('${l.sku}',this.value)">%</td><td style="text-align:right">${money(eLine(l))}</td></tr>`}).join('');
   return pageHead('Point of Sale','Every completed sale deducts stock and feeds forecasting, alerts and reorders instantly. Built-in demo POS; no external EPOS is connected.',
    `<select onchange="E.store=this.value;E.cart=[];E.tender=\'\';render()">${STORES.map(s=>`<option value="${s.id}" ${s.id===st?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`)+`
-  <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px;align-items:start">
-   <div class="card" style="padding:16px"><input id="epQ" placeholder="Scan barcode or search name / SKU…" value="${esc(E.q)}" style="width:100%;margin-bottom:10px" oninput="E.q=this.value;$('#epRes').innerHTML=eResults()" onkeydown="eSearchKey(event)" autofocus>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><button class="btn sm primary" onclick="ssFocusScan()">Scanner input</button><button class="btn sm" onclick="scanModal(\'pos\')">Camera scan</button><button class="btn sm" onclick="productModal(null,{store:eStore(),sku:ssNewSku(String(Date.now())),pos:true})">Register product</button></div><p class="muted tiny">USB/Bluetooth HID: focus scanner input; set scanner suffix to Enter. Unknown codes open registration.</p><div id="epRes" style="max-height:560px;overflow:auto">${eResults()}</div></div>
+  <div class="ss-pos-layout">
+   <div class="card" style="padding:16px"><input id="epQ" placeholder="Scan barcode or search name / SKU…" value="${esc(E.q)}" style="width:100%;margin-bottom:10px" oninput="E.q=this.value;$('#epRes').innerHTML=eResults()" onkeydown="eSearchKey(event)" enterkeyhint="search">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><button class="btn sm primary" onclick="ssFocusScan(true)">Scanner input</button><button class="btn sm" onclick="scanModal(\'pos\')">Camera scan</button><button class="btn sm" onclick="productModal(null,{store:eStore(),sku:ssNewSku(String(Date.now())),pos:true})">Register product</button></div><p class="muted tiny">USB/Bluetooth HID: focus scanner input; set scanner suffix to Enter. Unknown codes open registration.</p><div id="epRes" style="max-height:560px;overflow:auto">${eResults()}</div></div>
    <div class="card" style="padding:16px"><h3 style="margin:0 0 8px">Cart (${sum(E.cart.map(l=>l.qty))} items)</h3>
-    ${E.cart.length?`<table style="width:100%"><thead><tr><th align="left">Item</th><th>Qty</th><th>Disc</th><th align="right">Total</th></tr></thead><tbody>${rows}</tbody></table>`:'<p class="muted">Cart is empty.</p>'}
+    ${E.cart.length?`<div class="ss-cart-scroll"><table style="width:100%"><thead><tr><th align="left">Item</th><th>Qty</th><th>Disc</th><th align="right">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">Cart is empty.</p>'}
     <hr><div style="display:flex;gap:8px;align-items:center">Order discount
      <select onchange="E.cd.t=this.value;render()"><option ${E.cd.t==='%'?'selected':''}>%</option><option ${E.cd.t==='£'?'selected':''}>£</option></select>
      <input type="number" min="0" value="${E.cd.v}" style="width:70px" onchange="E.cd.v=Math.max(0,+this.value||0);render()"></div>
@@ -3504,14 +3616,15 @@ function receiptModal(id,fresh){
    <div style="display:flex;gap:8px;margin-top:12px"><select id="receiptWidth" aria-label="Receipt paper width"><option value="80">80 mm thermal</option><option value="58">58 mm thermal</option></select><button class="btn primary" onclick="ePrint(\'${s.id}\')">Print receipt</button><button class="btn" onclick="closeModal()">Close</button></div>`});
 }
 function ePrint(id){
-  const s=E.sales.find(x=>x.id===id);if(!s)return;
-  const width=$('#receiptWidth')?.value==='58'?58:80;
-  const w=window.open('','','width=420,height=650');if(!w)return toast('Print window blocked. Allow popups for this site.','err');
-  const sn=storeOf(s.store);
-  const lines=s.lines.map(l=>'<tr><td>'+esc(l.name)+'<br>'+l.qty+' × '+money(l.price)+(l.disc?' (−'+l.disc+'%)':'')+'</td><td>'+money(l.total)+'</td></tr>').join('');
-  w.document.open();
-  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Receipt '+esc(s.id)+'</title><style>@page{margin:0}*{box-sizing:border-box}body{margin:0 auto;padding:2mm;width:'+(width-8)+'mm;font:11px/1.4 monospace;color:#000;background:white}h2,p{margin:3px 0}.center{text-align:center}table{width:100%;border-collapse:collapse;table-layout:fixed}td{padding:4px 0;vertical-align:top;overflow-wrap:anywhere}td:last-child{text-align:right;width:34%}hr{border:0;border-top:1px dashed #000}.total{font-size:14px;font-weight:bold}</style></head><body><div class="center"><h2>SMARTSTOCK EPOS</h2><p>'+esc(sn.name)+'</p><p>'+esc(s.id)+'</p><p>'+esc(new Date(s.ts).toLocaleString('en-GB'))+'</p>'+(s.voided?'<h2>VOIDED</h2>':'')+'</div><hr><table>'+lines+'</table><hr>'+ (s.cd?'<p>Order discount: −'+money(s.cd)+'</p>':'')+'<p class="total">TOTAL: '+money(s.total)+'</p><p>'+esc(s.method)+': '+money(s.tender)+'</p>'+(s.method==='Cash'?'<p>Change: '+money(s.change)+'</p>':'')+'<hr><p class="center">Thank you for shopping!</p></body></html>');
-  w.document.close();w.focus();w.print();
+ const s=E.sales.find(x=>x.id===id);if(!s)return;
+ const width=$('#receiptWidth')?.value==='58'?58:80,sn=storeOf(s.store);
+ const lines=s.lines.map(l=>'<tr><td>'+esc(l.name)+'<br>'+l.qty+' × '+money(l.price)+(l.disc?' (−'+l.disc+'%)':'')+'</td><td>'+money(l.total)+'</td></tr>').join('');
+ const area=$('#printArea');if(!area)return;
+ area.innerHTML='<div class="ss-receipt-paper" style="width:'+(width-8)+'mm;max-width:100%"><div class="center"><h2>SMARTSTOCK EPOS</h2><p>'+esc(sn.name)+'</p><p>'+esc(s.id)+'</p><p>'+esc(new Date(s.ts).toLocaleString('en-GB'))+'</p>'+(s.voided?'<h2>VOIDED</h2>':'')+'</div><hr><table>'+lines+'</table><hr>'+(s.cd?'<p>Order discount: −'+money(s.cd)+'</p>':'')+'<p class="total">TOTAL: '+money(s.total)+'</p><p>'+esc(s.method)+': '+money(s.tender)+'</p>'+(s.method==='Cash'?'<p>Change: '+money(s.change)+'</p>':'')+'<hr><p class="center">Thank you for shopping!</p></div>';
+ document.body.classList.add('ss-receipt-print');
+ const cleanup=()=>{document.body.classList.remove('ss-receipt-print');window.removeEventListener('afterprint',cleanup);};
+ window.addEventListener('afterprint',cleanup);
+ try{window.print();}catch(e){cleanup();toast('Printing unavailable. Use a supported system printer.','err');}
 }
 async function eVoid(id){
   if(!ssReady||ssBusy)return;
@@ -3918,10 +4031,12 @@ eInit();
 
 let ssInstallPrompt=null,ssOfflineReady=false,ssOfflineLabel='';
 function ssOfflineModal(){
- modal({title:'Offline app',sub:'Install SmartStock on this device',body:'<p><b id="ssOfflineModalStatus">'+esc(ssOfflineLabel||'Checking offline support')+'</b></p><p class="muted">Products, stock, completed sales, daily reports and receipts are stored on this device. SQL sync is optional and needs internet. Use one active till and the same website address.</p><div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn primary" onclick="ssInstall()">Install app</button><button class="btn" onclick="ssCheckOffline()">Verify offline cache</button><button class="btn" onclick="ssProtectStorage()">Protect device storage</button><button class="btn" onclick="ssBackup()">Export backup</button></div><p id="ssOfflineInfo" class="muted tiny" style="margin-top:12px">Chrome or Edge: use Install SmartStock from the address bar or browser menu. iPhone: Safari → Share → Add to Home Screen. Open online once before going offline.</p>'});
+ modal({title:'Offline app',sub:'Install SmartStock on this device',body:'<p><b id="ssOfflineModalStatus">'+esc(ssOfflineLabel||'Checking offline support')+'</b></p><p class="muted">Products, stock, completed sales, daily reports and receipts are stored on this device. SQL sync is optional and needs internet. Use one active till and the same website address.</p><div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn primary" onclick="ssInstall()">Install app</button><button class="btn" onclick="ssCheckOffline()">Verify offline cache</button><button class="btn" onclick="ssProtectStorage()">Protect device storage</button><button class="btn" onclick="ssBackup()">Export backup</button></div><p id="ssOfflineInfo" class="muted tiny" style="margin-top:12px">Android: Chrome menu → Add to Home screen / Install app. iPhone: Safari → Share → Add to Home Screen (Open as Web App if offered). Open the installed shortcut online once and verify the offline cache.</p>'});
 }
 function ssOfflineInfo(t){const el=$('#ssOfflineInfo');if(el)el.textContent=t;}
 async function ssInstall(){
+ if(window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true){ssOfflineInfo('SmartStock is already installed.');return;}
+ if(/iPad|iPhone|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1)){ssOfflineInfo('In Safari, tap Share → Add to Home Screen → Open as Web App (if offered) → Add. Then open the shortcut online once.');return;}
  if(ssInstallPrompt){const event=ssInstallPrompt;ssInstallPrompt=null;await event.prompt();ssOfflineInfo('Install prompt completed. Use the app shortcut if installed.');}
  else ssOfflineInfo('Use Chrome/Edge browser menu → Install app, or Safari Share → Add to Home Screen. If installed already, open its shortcut.');
 }
