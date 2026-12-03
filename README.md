@@ -1,0 +1,58 @@
+# SmartStock EPOS
+
+SmartStock is a browser-based retail inventory and electronic point-of-sale prototype for convenience stores. It combines stock management, point-of-sale transactions and explainable replenishment recommendations in one interface.
+
+## Features
+
+- Point of sale, sales history, receipts and transaction voids
+- Inventory and barcode lookup, stock receiving and reconciliation
+- Demand forecasting, stockout estimates and smart replenishment
+- Reorder recommendations, expiry risk and dead-stock alerts
+- Suppliers, purchase orders, purchasing optimisation and waste tracking
+- Store-level dashboards and analytics, using generated demonstration data
+
+## Run locally
+
+No package installation, API key or build step is required. From this directory run:
+
+```sh
+python -m http.server 8000
+```
+
+Open http://localhost:8000 in a modern browser. The page loads its fonts from Google Fonts. For camera barcode scanning, use localhost or HTTPS, grant camera permission and use a browser supporting `BarcodeDetector`; manual barcode input is available as a fallback.
+
+## Deploy
+
+### Netlify
+
+Import this repository into Netlify, leave the build command empty and use `.` as the publish directory. The included `netlify.toml` sets the publish directory. Alternatively, drag the extracted project folder into Netlify Drop (https://app.netlify.com/drop).
+
+### GitHub Pages
+
+Create a repository and upload the files at its root. In Settings > Pages, select Deploy from a branch, then `main` and `/ (root)`. Save.
+
+### Git command line
+
+Create an empty repository on GitHub, then run the following from the extracted folder. Replace `YOUR_USERNAME` with your GitHub username.
+
+```sh
+git init
+git add .
+git commit -m "Initial SmartStock EPOS prototype"
+git branch -M main
+git remote add origin https://github.com/YOUR_USERNAME/smartstock-epos.git
+git push -u origin main
+```
+
+## Repository structure
+
+- `index.html` — original application, including embedded CSS, JavaScript and demo data.
+- `netlify.toml` — static hosting configuration.
+- `.gitignore` — local environment and editor exclusions.
+- `README.md` — project documentation.
+
+## Prototype limitations
+
+The supplied application is preserved without changes. It generates demo inventory and sales history; EPOS transactions are stored in browser IndexedDB and some replenishment preferences in localStorage. Other application state may reset on reload. No server-side database, production authentication, external POS integration or payment gateway is included. Forecasts and ordering recommendations are deterministic calculations rather than a hosted AI model. Do not use this prototype as the sole system of record for real sales or sensitive customer data.
+
+No software license has been added; the project owner can choose one before publishing.
