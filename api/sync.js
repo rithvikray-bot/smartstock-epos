@@ -12,7 +12,8 @@ const pence=n=>{check(typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=21474836
 const connection=()=>process.env.DATABASE_URL||process.env.POSTGRES_URL;
 function db(){if(!pool)pool=new Pool({connectionString:connection(),max:2,connectionTimeoutMillis:8000,idleTimeoutMillis:10000});return pool}
 async function schema(){if(!init)init=db().query(fs.readFileSync(path.join(process.cwd(),'db/schema.sql'),'utf8')).catch(e=>{init=null;throw e});await init}
-function validKey(req){const k=process.env.SMARTSTOCK_ACCESS_KEY||'';const got=String(req.headers.authorization||'');return k.length>=24&&timingSafeEqual(Buffer.from(sha(got)),Buffer.from(sha('Bearer '+k)))}
+function normalizeAccessKey(v){return String(v||'').normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/[\s\u200b-\u200d\ufeff]/g,'').toLowerCase()}
+function validKey(req){const k=normalizeAccessKey(process.env.SMARTSTOCK_ACCESS_KEY);const header=String(req.headers.authorization||'');const match=header.match(/^Bearer\s+(.+)$/i);const got=match?normalizeAccessKey(match[1]):'';return k.length>=24&&got.length>0&&timingSafeEqual(Buffer.from(sha(got)),Buffer.from(sha(k)))}
 function validate(body){
   const s=body?.snapshot,rs=body?.receipts;
   check(s?.version===1&&Array.isArray(s.catalogue)&&s.db&&Array.isArray(s.db.inventory)&&Array.isArray(s.db.ledger)&&s.applied&&typeof s.applied==='object','Invalid workspace');
