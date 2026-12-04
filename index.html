@@ -1748,13 +1748,13 @@ function ssNextCoverage(it,days,mult,deliveryLead){
  const lead=Math.max(0,deliveryLead??rec.lead), d=rec.dailyDemand, pack=Math.max(1,rec.pack), moq=rec.moq||0;
  const anchor=ssHistoryAnchor(it.store,it.sku), arrival=addDays(anchor,lead), end=addDays(arrival,days);
  const inbound=inboundLines(it.store,it.sku).filter(x=>Number.isFinite(+x.eta)&&+x.eta>=+anchor&&+x.eta<=+arrival).sort((a,b)=>a.eta-b.eta);
- const model=ssAdaptive(ssForecastHistory(it.store,it.sku),Math.ceil(lead)+days+1);const demand=(from,to)=>{let v=0;for(let i=Math.floor(from);i<to;i++)v+=(Math.min(to,i+1)-Math.max(from,i))*model.daily[i]*mult;return v;};
+ const model=ssAdaptive(ssForecastHistory(it.store,it.sku),Math.ceil(lead)+days+Math.ceil(Math.max(0,CFG.safetyDays))+1);const demand=(from,to)=>{let v=0;for(let i=Math.floor(from);i<to;i++)v+=(Math.min(to,i+1)-Math.max(from,i))*model.daily[i]*mult;return v;};
  let balance=it.stock,short=0,last=0;
  for(const x of inbound){const t=Math.max(last,Math.min(lead,(x.eta-anchor)/86400000));const need=demand(last,t);short+=Math.max(0,need-balance);balance=Math.max(0,balance-need)+x.qty;last=t;}
  const wait=demand(last,lead);short+=Math.max(0,wait-balance);balance=Math.max(0,balance-wait);
- const predicted=demand(lead,lead+days),target=Math.ceil(predicted+rec.safety),gap=Math.max(0,target-balance);
+ const predicted=demand(lead,lead+days),safety=Math.ceil(demand(lead+days,lead+days+Math.max(0,CFG.safetyDays))),target=Math.ceil(predicted+safety),gap=Math.max(0,target-balance);
  const qty=gap>0?Math.ceil(Math.max(gap,moq)/pack)*pack:0;
- return {days,d,lead,arrival,end,balance,short,qty,pack,moq,target,predicted,model,safety:rec.safety,incoming:sum(inbound.map(x=>x.qty)),later:rec.onOrder-sum(inbound.map(x=>x.qty)),draft:plannedUnits(it.store,it.sku)};
+ return {days,d,lead,arrival,end,balance,short,qty,pack,moq,target,predicted,model,safety,incoming:sum(inbound.map(x=>x.qty)),later:rec.onOrder-sum(inbound.map(x=>x.qty)),draft:plannedUnits(it.store,it.sku)};
 }
 function ssDeliveryPlan(it){
  const key=it.store+'|'+it.sup;
@@ -1839,75 +1839,55 @@ function rpSection(it){
 const rawShort=M=>Math.max(0,Math.round(M.rawOrder));
 
 /* ---------- Replenishment ---------- */
-function pageReplenishment(){
-  const list=allRecommendations();
-  const scoped=DB.inventory.filter(i=>S.store==='ALL'||i.store===S.store);
-  let sel=scoped.find(i=>i.id===S.rpId)||(list[0]&&list[0].it)||scoped[0]; if(sel) S.rpId=sel.id;
-  const groups=nextOrderGroups();
-  const totalCost=sum(list.map(x=>x.rec.qty*x.it.cost));
-  const approved=list.filter(x=>DB.decisions[x.it.id]==='approved').length;
-  return `
-  ${pageHead('Smart replenishment','Review inventory recommendations before your next purchase.',`
-    <button class="btn" onclick="importModal(\'sales\')">Import sales history</button><button class="btn" data-act="export" data-what="replenishment">Export CSV</button>
-    <button class="btn" data-act="next-order-pdf" ${list.length?'':'disabled'}>Download next order (PDF)</button>
-    <button class="btn primary" data-act="build-po-all" ${list.length?'':'disabled'}>Build purchase orders</button>`)}
-  <div class="kpis" style="margin-bottom:16px">
-    ${kpiCard('Recommendations',num(list.length),'','')}
-    ${kpiCard('Approved',num(approved),'','')}
-    ${kpiCard('Estimated order cost',money0(totalCost),'<span class="chip">At current unit costs</span>','')}
-    ${kpiCard('Urgent lines',num(list.filter(x=>x.rec.status==='Urgent').length),'<span class="trend down">▼ Out of stock now</span>','')}
-  </div>
-
-  ${sel?'<div class="panel" style="margin-bottom:12px"><div class="panel-body"><label class="field"><span>Select product</span><select id="rpSel">'+scoped.map(i=>'<option value="'+esc(i.id)+'" '+(i.id===sel.id?'selected':'')+'>'+esc(i.name)+' — '+esc(storeOf(i.store).city)+'</option>').join('')+'</select></label></div></div>'+ssCoveragePanel(sel):''}
-  <div class="panel" style="margin-bottom:16px">
-    <div class="panel-head"><div><h3>Next order — by supplier</h3><div class="sub">Everything currently recommended, consolidated the way you'll actually order it</div></div>
-      <button class="btn sm" data-act="next-order-pdf" ${groups.length?'':'disabled'}>Download PDF</button></div>
-    <div class="panel-body">
-      ${groups.length? groups.map(g=>`
-        <div style="margin-bottom:16px">
-          <div class="spread" style="margin-bottom:8px">
-            <div><b>${esc(supplier(g.sup).name)}</b> <span class="tiny muted">· ${storeOf(g.store).name} · lead time ${supplier(g.sup).lead}d · MOQ ${supplier(g.sup).moq}</span></div>
-            <div class="tiny muted">${g.lines.length} line${g.lines.length>1?'s':''} · ${g.units} units · ${money(g.total)}</div>
-          </div>
-          <div class="tw" style="border:1px solid var(--line)"><table><thead><tr><th>Product</th><th>SKU</th><th>Qty</th><th>Unit cost</th><th>Line total</th></tr></thead>
-          <tbody>${g.lines.map(({it,rec})=>`<tr><td class="prod-name">${esc(it.name)}</td><td class="sku">${it.sku}</td>
-            <td class="mono">${rec.qty}</td><td class="mono">${money(it.cost)}</td><td class="mono">${money(rec.qty*it.cost)}</td></tr>`).join('')}
-          </tbody></table></div>
-        </div>`).join('')
-        : `<div class="empty"><h4>Nothing to order right now</h4><p>Every product in scope has enough stock to cover its supplier lead time and review period.</p></div>`}
-    </div>
-  </div>
-
-  <div class="panel">
-    <div class="panel-head"><div><h3>Suggested orders</h3><div class="sub">Each quantity covers lead-time demand, a cover period and a safety buffer, rounded to pack size</div></div></div>
-    ${list.length? `<div class="tw"><table>
-      <thead><tr><th>Product</th><th>Current stock</th><th>Forecast demand</th><th>Lead time</th><th>Suggested order</th><th>Supplier</th><th>Reason</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
-      <tbody>${list.map(({it,rec})=>{
-        const d=DB.decisions[it.id];
-        return `<tr>
-        <td><div class="prod-name">${esc(it.name)}</div><div class="sku">${it.sku} · ${storeOf(it.store).city}</div></td>
-        <td class="mono">${it.stock}</td>
-        <td class="mono">${Math.round(rec.leadDemand+rec.coverDemand)}</td>
-        <td class="mono">${rec.lead}d</td>
-        <td class="mono"><b style="font-size:15px">${rec.qty}</b><div class="tiny muted">${money(rec.qty*it.cost)}</div></td>
-        <td class="tiny">${supplier(it.sup).name}</td>
-        <td class="tiny muted" style="max-width:190px">${esc(rec.reason)}
-          <button class="btn sm ghost" style="color:var(--blue);padding:2px 6px" data-act="why" data-id="${it.id}">Why?</button></td>
-        <td><span class="badge ${d==='approved'?'b-healthy':rec.status==='Urgent'?'b-out':'b-low'}">${d==='approved'?'Accepted':rec.status}</span>
-          ${d==='approved'&&DB.decisions[it.id+'|reason']?`<div class="tiny muted" style="margin-top:3px">${esc(DB.decisions[it.id+'|reason'])}</div>`:''}</td>
-        <td style="text-align:right;white-space:nowrap">
-          ${d==='approved'
-            ? `<button class="btn sm" data-act="add-to-po" data-id="${it.id}">Add to PO</button>`
-            : `<button class="btn sm good" data-act="approve" data-id="${it.id}">Accept</button>
-               <button class="btn sm ghost" data-act="adjust" data-id="${it.id}">Edit</button>
-               <button class="btn sm ghost danger" data-act="reject" data-id="${it.id}">Reject</button>`}
-        </td></tr>`}).join('')}</tbody></table></div>`
-      : `<div class="empty"><h4>Nothing needs ordering right now</h4><p>Every product in scope has enough stock to cover its supplier lead time and cover period.</p>
-         <button class="btn" data-act="reset-demo" style="margin-top:12px">Reset demo data</button></div>`}
-  </div>
-  ${demoNote('Approving a recommendation records it in this browser session only. SmartStock does not send orders to suppliers — purchase orders are created as drafts for you to send yourself.')}`;
+/* Supplier-wide delivery planner. All quantities derive from the same per-product forecast. */
+function ssBasketRows(store,sup){
+ return DB.inventory.filter(it=>it.store===store&&it.sup===sup).map(it=>{
+  const plan=ssDeliveryPlan(it),m=ssNextCoverage(it,plan.days,1,plan.lead);
+  const draft=plannedUnits(it.store,it.sku),waste=DB.wasteActions?.[it.id];
+  const blocked=draft>0||waste?.decision==='accept';
+  return {it,plan,m,draft,blocked,qty:m&&!blocked?m.qty:0};
+ });
 }
-
+function ssBasketGroups(){
+ const keys=new Map();for(const it of DB.inventory){if(S.store!=='ALL'&&it.store!==S.store)continue;keys.set(it.store+'|'+it.sup,[it.store,it.sup]);}
+ return [...keys.values()].map(([store,sup])=>{const rows=ssBasketRows(store,sup),lines=rows.filter(x=>x.qty>0),first=rows[0];return {store,sup,rows,lines,units:sum(lines.map(x=>x.qty)),total:sum(lines.map(x=>x.qty*x.it.cost)),plan:first.plan,arrival:first.m?.arrival};}).sort((a,b)=>b.lines.length-a.lines.length);
+}
+function ssBasketCard(g,index){
+ const sp=supplier(g.sup), missing=g.rows.filter(x=>!x.m).length, blocked=g.rows.filter(x=>x.blocked).length,short=g.rows.filter(x=>x.m?.short>0).length;
+ const arrival=g.arrival?fmtDate(g.arrival):'Awaiting sales history';
+ return '<div class="panel" style="margin-bottom:14px"><div class="panel-head"><div><h3>'+esc(sp.name)+'</h3><div class="sub">'+esc(storeOf(g.store).name)+' · '+(g.plan.cfg.length?'Scheduled delivery':'Set delivery weekdays')+'</div></div><span class="badge '+(short?'b-low':'b-neutral')+'">'+(short?short+' shortage risks':'Next delivery')+'</span></div><div class="panel-body"><div class="row" style="flex-wrap:wrap;gap:18px">'+rpStat('Delivery',arrival,g.plan.days+' days of coverage')+rpStat('Order quantity',g.units+' units',g.lines.length+' products')+rpStat('Estimated cost',money(g.total),'')+'</div>'+(missing||blocked?'<p class="tiny muted">'+missing+' products awaiting history · '+blocked+' products need manual review (open draft or accepted waste action).</p>':'')+(g.lines.length?'<div class="tw" style="margin-top:12px"><table><thead><tr><th>Product</th><th>Expected sales</th><th>Order</th></tr></thead><tbody>'+g.lines.slice(0,5).map(x=>'<tr><td>'+esc(x.it.name)+'</td><td>'+Math.ceil(x.m.predicted)+'</td><td><b>'+x.qty+'</b></td></tr>').join('')+'</tbody></table></div>':'<p class="muted">No additional stock recommended for eligible products.</p>')+'<div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn primary" data-ss-basket="'+index+'" '+(g.lines.length?'':'disabled')+'>Review full order</button><button class="btn" data-ss-config="'+index+'">Delivery schedule</button></div></div></div>';
+}
+let ssBasketReview=null;
+function ssOpenBasket(index){
+ const g=ssBasketGroups()[index];if(!g||!g.lines.length)return;
+ ssBasketReview={store:g.store,sup:g.sup,signature:JSON.stringify(g.lines.map(x=>[x.it.id,x.qty,x.it.cost,+x.m.arrival]))};
+ modal({wide:true,title:'Review next delivery',sub:esc(supplier(g.sup).name)+' · '+esc(storeOf(g.store).name),body:'<p>Expected arrival: <b>'+fmtDate(g.arrival)+'</b>. Review quantities before creating a draft.</p><div class="tw"><table><thead><tr><th>Product</th><th>Suggested units</th><th>Order units</th><th>Unit cost</th></tr></thead><tbody>'+g.lines.map((x,i)=>'<tr><td>'+esc(x.it.name)+'</td><td>'+x.qty+'</td><td><input aria-label="Order units for '+esc(x.it.name)+'" data-ss-basket-qty="'+i+'" type="number" min="0" max="10000000" step="'+x.m.pack+'" value="'+x.qty+'" style="width:95px"></td><td>'+money(x.it.cost)+'</td></tr>').join('')+'</tbody></table></div><p>Suggested total: <b>'+money(g.total)+'</b>. Draft only; no supplier receives an order automatically.</p><p class="tiny muted">Review expiry, shortages and supplier minimum order value before approval.</p>',foot:'<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" onclick="ssSaveBasket()">Create draft order</button>'});
+}
+async function ssSaveBasket(){
+ if(!ssReady||ssBusy||!ssBasketReview)return;
+ const g=ssBasketGroups().find(g=>g.store===ssBasketReview.store&&g.sup===ssBasketReview.sup);
+ if(!g||JSON.stringify(g.lines.map(x=>[x.it.id,x.qty,x.it.cost,+x.m.arrival]))!==ssBasketReview.signature)return toast('Stock or recommendations changed. Reopen the order.','err');
+ const lines=[];for(const x of g.lines){const i=g.lines.indexOf(x),qty=Number(document.querySelector('[data-ss-basket-qty="'+i+'"]')?.value);if(!Number.isSafeInteger(qty)||qty<0||qty>10000000||(qty>0&&(qty%x.m.pack!==0||qty<x.m.moq)))return toast('Use whole case quantities and meet minimum order quantities.','err');if(qty)lines.push({sku:x.it.sku,name:x.it.name,qty,cost:x.it.cost,received:0});}
+ if(!lines.length)return toast('Enter at least one order quantity.','err');
+ const before=ssRaw();ssBusy=true;
+ try{await ssQueue;DB.pos.unshift({id:'PO-'+String(++DB.seq),store:g.store,sup:g.sup,status:'Draft',date:new Date(),eta:g.arrival,lines});const raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBasketReview=null;ssBusy=false;ssScheduleCloud();closeModal();S.poTab='Draft';go('orders');toast('Draft purchase order saved.');}
+ catch(e){ssRestore(before);ssBusy=false;toast('Order not saved: '+e.message,'err');}
+}
+function ssBasketExport(){
+ const groups=ssBasketGroups(),rows=[['store','supplier','arrival','coverage_days','sku','product','forecast_units','order_units','estimated_cost']];
+ for(const g of groups)for(const x of g.lines)rows.push([storeOf(g.store).name,supplier(g.sup).name,ssDay(x.m.arrival),x.plan.days,x.it.sku,x.it.name,Math.ceil(x.m.predicted),x.qty,(x.qty*x.it.cost).toFixed(2)]);
+ const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');ssDownloadCsv(csv,'smartstock-next-delivery.csv');
+}
+function pageReplenishment(){
+ const scoped=DB.inventory.filter(i=>S.store==='ALL'||i.store===S.store),groups=ssBasketGroups(),sel=scoped.find(i=>i.id===S.rpId)||scoped[0];if(sel)S.rpId=sel.id;
+ const tab=S.ssOrderTab||'supplier';
+ return pageHead('Smart replenishment','Know what to order for your next delivery.','<button class="btn" onclick="importModal(\'sales\')">Import sales</button><button class="btn" onclick="ssBasketExport()">Export next orders</button>')+
+ '<div class="row" style="gap:8px;margin-bottom:16px;flex-wrap:wrap"><button class="btn '+(tab==='supplier'?'primary':'')+'" onclick="S.ssOrderTab=\'supplier\';render()">Supplier orders</button><button class="btn '+(tab==='product'?'primary':'')+'" onclick="S.ssOrderTab=\'product\';render()">Individual product</button></div>'+
+ (!sel?'<div class="panel"><div class="panel-body"><h3>Add inventory to begin</h3><button class="btn primary" data-act="import-csv">Import products</button></div></div>':tab==='product'?'<div class="panel" style="margin-bottom:12px"><div class="panel-body"><label class="field"><span>Select product</span><select id="rpSel">'+scoped.map(i=>'<option value="'+esc(i.id)+'" '+(i.id===sel.id?'selected':'')+'>'+esc(i.name)+' — '+esc(storeOf(i.store).city)+'</option>').join('')+'</select></label></div></div>'+ssCoveragePanel(sel):
+ '<div class="kpis" style="margin-bottom:16px">'+kpiCard('Products to order',num(sum(groups.map(g=>g.lines.length))),'','')+kpiCard('Expected order cost',money(sum(groups.map(g=>g.total))),'','')+kpiCard('Supplier orders',num(groups.filter(g=>g.lines.length).length),'','')+'</div>'+groups.map(ssBasketCard).join('')+'<p class="tiny muted">Forecasts use recorded sales and delivery schedules. Weather and sporting-event effects are not yet modelled. No order is sent without your action.</p>');
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-ss-basket],[data-ss-config]');if(!b)return;if(b.hasAttribute('data-ss-basket'))ssOpenBasket(Number(b.dataset.ssBasket));else{const g=ssBasketGroups()[Number(b.dataset.ssConfig)];if(g){S.rpId=g.rows[0].it.id;S.ssOrderTab='product';render();}}});
+ 
 /* ---------- next-order PDF sheet ----------
    Built as plain HTML into a hidden print-only area, then handed to the
    browser's own print dialog — choosing "Save as PDF" there produces a real
