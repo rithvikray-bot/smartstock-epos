@@ -1711,6 +1711,29 @@ function ssManualPanel(it,rec){
 }
 function ssManualExplain(it,rec){modal({title:'Manual reorder calculation',sub:esc(it.name),body:'<p>'+esc(rec.reason)+'</p><p>Stock '+it.stock+' + approved incoming '+rec.onOrder+' = '+rec.inventoryPosition+' units. Reorder point '+rec.reorderPoint+'; target '+rec.target+'. Rounded to pack size '+rec.pack+' and supplier minimum '+rec.moq+': <b>'+rec.qty+' units</b>.</p>',foot:'<button class="btn primary" onclick="importModal(\'sales\')">Import sales history</button><button class="btn" data-act="close-modal">Close</button>'});}
 
+/* Custom next-delivery coverage planner: independent of automatic reorder trigger. */
+function ssNextCoverage(it,days,mult){
+ const rec=recommend(it,mult); if(rec.manual)return null;
+ const lead=Math.max(0,rec.lead), d=rec.dailyDemand, pack=Math.max(1,rec.pack), moq=rec.moq||0;
+ const anchor=ssHistoryAnchor(it.store,it.sku), arrival=addDays(anchor,lead), end=addDays(arrival,days);
+ const inbound=inboundLines(it.store,it.sku).filter(x=>Number.isFinite(+x.eta)&&+x.eta>=+anchor&&+x.eta<=+arrival).sort((a,b)=>a.eta-b.eta);
+ let balance=it.stock,short=0,last=0;
+ for(const x of inbound){const t=Math.max(last,Math.min(lead,(x.eta-anchor)/86400000));const need=d*(t-last);short+=Math.max(0,need-balance);balance=Math.max(0,balance-need)+x.qty;last=t;}
+ const wait=d*(lead-last);short+=Math.max(0,wait-balance);balance=Math.max(0,balance-wait);
+ const target=Math.ceil(d*days+rec.safety),gap=Math.max(0,target-balance);
+ const qty=gap>0?Math.ceil(Math.max(gap,moq)/pack)*pack:0;
+ return {days,d,lead,arrival,end,balance,short,qty,pack,moq,target,safety:rec.safety,incoming:sum(inbound.map(x=>x.qty)),later:rec.onOrder-sum(inbound.map(x=>x.qty)),draft:plannedUnits(it.store,it.sku)};
+}
+function ssCoveragePanel(it){
+ const days=Number(S.rpDays)||2,M=ssNextCoverage(it,days,S.rpMult);
+ return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Next predicted order</h3><div class="sub">'+esc(it.name)+' · choose sales coverage after the next delivery</div></div><label class="field"><span>Days of sales after delivery (1–90)</span><input id="ssCoverageDays" type="number" min="1" max="90" step="1" value="'+days+'"></label></div><div class="panel-body">'+(M?'<div class="row" style="gap:16px;flex-wrap:wrap">'+rpStat('Forecast sales',Math.ceil(M.d*days)+' units',days+' days × '+r1(M.d)+' per day')+rpStat('Expected stock at delivery',r1(M.balance)+' units',fmtDate(M.arrival))+rpStat('Recommended next order',M.qty+' units',Math.ceil(M.qty/M.pack)+' packs')+rpStat('Estimated cost',money(M.qty*it.cost),'')+'</div><div class="why" style="margin-top:12px">Target '+M.target+' units including '+M.safety+' safety units; subtract expected stock at arrival, round to pack size '+M.pack+' and MOQ '+M.moq+'. Approved inbound due by arrival: '+M.incoming+' units. Later or overdue inbound excluded: '+M.later+' units (review separately). Unapproved draft units: '+M.draft+'. Coverage until '+fmtDate(M.end)+'.</div>'+(M.short>0?'<div class="notice">Potential shortage before delivery: '+Math.ceil(M.short)+' units. Arrange an earlier top-up; the next order cannot recover missed sales.</div>':'')+(M.draft>0?'<p class="tiny muted">Review existing draft orders before creating another.</p>':'')+'<p class="tiny muted">Scenario estimate using recent sales and selected demand multiplier. Later deliveries are not assumed available; review expiry and accepted waste actions before ordering. Source: '+esc(ssHistoryInfo(it.store,it.sku).source)+'.</p><button id="ssCoveragePO" class="btn primary" '+(M.qty>0?'':'disabled')+'>Review predicted order</button>':'<p>No reliable forecast yet. Import at least 14 consecutive completed trading days.</p>')+'</div></div>';
+}
+function ssReviewCoverage(){
+ const it=DB.inventory.find(i=>i.id===S.rpId);if(!it)return;
+ const M=ssNextCoverage(it,Number(S.rpDays)||2,S.rpMult);if(!M||!M.qty)return;
+ ssProductPoModal(it.id);const q=$('#ssOrderQty');if(q)q.value=M.qty;
+}
+
 function rpSection(it){
   const M=rpModel(it,S.rpMult); if(!M) return `<div class="notice">Not enough sales history (at least 14 days) to recommend an order for this product.</div>`;
   if(M.rec.manual)return ssManualPanel(it,M.rec);
@@ -1830,7 +1853,7 @@ function pageReplenishment(){
     ${kpiCard('Urgent lines',num(list.filter(x=>x.rec.status==='Urgent').length),'<span class="trend down">▼ Out of stock now</span>','')}
   </div>
 
-  ${sel?rpSection(sel):''}
+  ${sel?ssCoveragePanel(sel)+rpSection(sel):''}
   <div class="panel" style="margin-bottom:16px">
     <div class="panel-head"><div><h3>Next order — by supplier</h3><div class="sub">Everything currently recommended, consolidated the way you'll actually order it</div></div>
       <button class="btn sm" data-act="next-order-pdf" ${groups.length?'':'disabled'}>Download PDF</button></div>
@@ -2571,6 +2594,8 @@ function hydrate(){
   bind('#fcStore','change',e=>{S.fcStore=e.target.value;render()});
   bind('#fcProduct','change',e=>{S.fcProduct=e.target.value;render()});
   bind('#fcHorizon','change',e=>{S.fcHorizon=+e.target.value;render()});
+  bind('#ssCoverageDays','change',e=>{const n=Number(e.target.value);if(!Number.isInteger(n)||n<1||n>90){toast('Choose 1–90 whole days.','err');e.target.value=S.rpDays||2;return;}S.rpDays=n;render()});
+  bind('#ssCoveragePO','click',ssReviewCoverage);
   bind('#rpSel','change',e=>{S.rpId=e.target.value;rpSave();render()});
   bind('#anCat','change',e=>{S.anCat=e.target.value;render()});
   bind('#anRange','change',e=>{S.anRange=+e.target.value;render()});
