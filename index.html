@@ -555,10 +555,13 @@ tbody tr:hover{background:var(--sunk)}
 
 </style>
 <script src="/zxing.min.js" defer></script>
-</head>
+<style>
+#ssWelcome{min-height:100dvh;background:#f5f7fb;color:#14243a;padding:clamp(20px,5vw,70px);overflow:auto}.ss-entry{max-width:1160px;margin:auto}.ss-entry-brand{display:flex;align-items:center;gap:12px;margin-bottom:clamp(30px,7vw,85px)}.ss-entry-brand img{border-radius:12px}.ss-entry-brand strong{font-size:22px;letter-spacing:-.6px}.ss-entry-brand span{font-size:12px;color:#52647b;border-left:1px solid #ccd6e4;padding-left:12px}.ss-entry-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:clamp(28px,6vw,90px);align-items:center}.ss-eyebrow{font-size:11px;font-weight:800;letter-spacing:.13em;color:#315da7}.ss-entry h1{font-size:clamp(36px,5vw,65px);line-height:1.06;letter-spacing:-.05em;margin:16px 0}.ss-intro{font-size:18px;line-height:1.6;color:#52647b;max-width:500px}.ss-entry-options{display:grid;gap:12px;margin:30px 0 18px}.ss-entry-choice{display:flex;align-items:center;gap:15px;border:1px solid #d5deea;background:#fff;border-radius:16px;padding:18px;color:#14243a;text-decoration:none;box-shadow:0 4px 14px #162b4d08}.ss-entry-choice:hover{border-color:#3464c6;transform:translateY(-1px)}.ss-entry-choice:focus-visible{outline:3px solid #6493ff;outline-offset:3px}.ss-entry-choice div{flex:1}.ss-entry-choice strong{font-size:17px}.ss-entry-choice p{font-size:13px;line-height:1.45;margin:5px 0 0;color:#52647b}.ss-choice-icon{font-size:24px;background:#eaf0ff;color:#2457b9;width:44px;height:44px;display:grid;place-items:center;border-radius:12px}.ss-choice-real{background:#174da9;color:white;border-color:#174da9}.ss-choice-real p{color:#e0ebff}.ss-entry small{color:#52647b;font-size:12px}.ss-entry-preview{background:#122b4c;color:white;padding:32px;border-radius:25px;box-shadow:0 24px 65px #142b4c25}.ss-entry-preview .ss-eyebrow,.ss-entry-preview small{color:#a9c5eb}.ss-entry-preview h2{font-size:27px;margin:12px 0 24px}.ss-preview-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ss-preview-row div{background:#ffffff12;padding:16px;border-radius:13px}.ss-preview-row strong{display:block;font-size:27px;margin-top:6px}.ss-preview-chart{display:flex;align-items:end;gap:12px;height:150px;margin:28px 0 20px}.ss-preview-chart span{flex:1;background:linear-gradient(#78b9f9,#386ac8);border-radius:6px 6px 0 0}.ss-preview-note{background:#ffffff12;padding:14px;border-radius:10px;margin-bottom:12px;font-size:13px}.ss-mode{font-size:12px;font-weight:750;padding:6px 10px;border-radius:8px;background:#eaf0ff;color:#234c98;white-space:nowrap}.ss-mode[data-demo="true"]{background:#fff0d4;color:#805000}.ss-advanced summary{cursor:pointer;color:var(--muted);font-weight:700;padding:14px 12px;font-size:13px}.ss-quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:0 0 18px}.ss-quick button{justify-content:flex-start;min-height:48px;text-align:left}.ss-demo-only{display:none}body[data-ss-mode="demo"] .ss-demo-only{display:initial}body[data-ss-mode="demo"] .ss-real-only{display:none!important}body[data-ss-mode="welcome"] #ssMobileNav,body[data-ss-mode="welcome"] #ssOfflineBadge{display:none!important}.navitem{font-size:14px}.panel,.kpi{border-radius:16px}.btn:focus-visible,.navitem:focus-visible{outline:3px solid #6493ff;outline-offset:2px}@media(max-width:760px){.ss-entry-grid{grid-template-columns:1fr}.ss-entry-preview{display:none}.ss-entry-brand span{display:none}.ss-entry-brand{margin-bottom:36px}.ss-mode{font-size:10px;padding:5px 7px}.ss-quick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head>
 <body>
 
-<section id="app" class="view on">
+<section id="ssWelcome" class="view on"><div class="ss-entry"><div class="ss-entry-brand"><img src="/icon-192.png" alt="" width="44" height="44"><strong>SmartStock AI</strong><span>Retail intelligence</span></div><div class="ss-entry-grid"><div><div class="ss-eyebrow">BUILT FOR INDEPENDENT RETAIL</div><h1>Know what to stock.<br>Know what to order.</h1><p class="ss-intro">Manage your shop, predict demand and make your next purchase with confidence — all in one place.</p><div class="ss-entry-options"><a class="ss-entry-choice" href="?mode=demo"><span class="ss-choice-icon">✦</span><div><strong>Try demo store</strong><p>Explore sample products, sales, billing and predictions safely.</p></div><span>→</span></a><a class="ss-entry-choice ss-choice-real" href="?mode=real"><span class="ss-choice-icon">▦</span><div><strong>Open my real store</strong><p>Start with your own inventory or connect your existing workspace.</p></div><span>→</span></a></div><small>Demo and real store records are stored separately on this device.</small></div><div class="ss-entry-preview" aria-label="Illustrative dashboard preview"><div class="ss-eyebrow">YOUR SHOP AT A GLANCE</div><h2>Stock intelligence</h2><div class="ss-preview-row"><div><small>Next order</small><strong>48 units</strong></div><div><small>Coverage</small><strong>3 days</strong></div></div><div class="ss-preview-chart"><span style="height:38%"></span><span style="height:46%"></span><span style="height:43%"></span><span style="height:58%"></span><span style="height:72%"></span><span style="height:91%"></span><span style="height:76%"></span></div><div class="ss-preview-note">✦ Sales-based predictions · review before ordering</div><small>Illustrative sample, not actual store data</small></div></div></div></section>
+<section id="app" class="view">
   <div class="scrim" hidden data-act="close-sb"></div>
   <aside class="sidebar" id="sidebar">
     <div class="sb-head">
@@ -567,11 +570,10 @@ tbody tr:hover{background:var(--sunk)}
     <nav class="sb-nav" id="sbNav"></nav>
     <div class="sb-foot">
       <div class="box">
-        <div class="bt">Demo workspace</div>
-        <p class="tiny">All records are generated. Reset to start the walkthrough again.</p>
+        <div class="bt" id="ssModeTitle">Your workspace</div><p class="tiny" id="ssModeDesc"></p><a class="btn sm full" href="/">Switch workspace</a>
         <button class="btn sm primary full" data-act="scan">Scan barcode</button>
         <button class="btn sm full" onclick="ssCloudModal()">Shared workspace · desktop + mobile</button><button class="btn sm full" data-act="why-smartstock">Why SmartStock?</button>
-        <button class="btn sm ghost full" onclick="ssStartClean()">Remove demo stock</button><button class="btn sm ghost full" onclick="ssExportDemoArchive()">Export pre-clean backup</button>
+        <button class="btn sm ghost full ss-real-only" onclick="ssStartClean()">Remove legacy demo stock</button><button class="btn sm ghost full" onclick="ssExportDemoArchive()">Export pre-clean backup</button>
       </div>
     </div>
   </aside>
@@ -585,7 +587,7 @@ tbody tr:hover{background:var(--sunk)}
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input type="text" id="globalSearch" placeholder="Search products, SKUs, suppliers…" autocomplete="off">
       </div>
-      <div class="tb-right">
+      <div class="tb-right"><a href="/" class="ss-mode" id="ssModeChip" title="Switch workspace">Workspace</a>
         <select id="storeSel" style="width:auto;min-width:150px" class="hide-sm"></select>
         <button class="btn sm primary hide-sm" data-act="scan" title="Scan a barcode">📷 Scan</button>
         <button class="btn sm ssa-launch" onclick="ssaOpen(S.page==='pos'?'pos':'shop')">✦ AI assistant</button><button id="ssCloudBadge" class="btn sm" onclick="ssCloudModal()">Shared workspace</button><button class="btn sm" onclick="ssOfflineModal()">Offline app</button>
@@ -620,6 +622,9 @@ tbody tr:hover{background:var(--sunk)}
    ============================================================ */
 
 /* ---------- tiny helpers ---------- */
+const ssMode=new URLSearchParams(location.search).get('mode')==='demo'?'demo':new URLSearchParams(location.search).get('mode')==='real'?'real':'welcome';
+const ssDemo=ssMode==='demo';
+document.body.dataset.ssMode=ssMode;
 const $ = (s,r=document)=>r.querySelector(s);
 const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -973,6 +978,7 @@ async function ssExportDemoArchive(){
  if(!raw)return toast('No previous demo archive on this device.','err');ssDownloadCsv(raw,'smartstock-pre-clean-backup.json');
 }
 async function ssStartClean(){
+ if(ssDemo){location.href='?mode=real';return;}
  if(!ssReady||ssBusy)return;if(DB.clean)return toast('Your workspace already uses real stock only.');
  if(!confirm('Remove untouched sample products and synthetic history? Your registered products, recorded receipts, imported history and stock movements are retained. A copy of the previous workspace is archived on this device.'))return;
  ssBusy=true;const before=ssRaw();
@@ -1277,12 +1283,16 @@ function renderNav(){
   const k=kpis();
   const counts={replenishment:k.recs,waste:k.expiry,...aiCounts()};
   document.querySelectorAll('#ssMobileNav [data-nav]').forEach(b=>{const active=b.dataset.nav===S.page;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
-  $('#sbNav').innerHTML = NAV.map(g=>`
+  const primary=['today','pos','inventory','replenishment','orders','saleshist','settings']; const all=NAV.flatMap(g=>g.items);const groups=[{group:'Workspace',items:primary.map(id=>all.find(x=>x.id===id)).filter(Boolean)}];const advanced=all.filter(i=>!primary.includes(i.id));
+  const modeTitle=$('#ssModeTitle'),modeDesc=$('#ssModeDesc'),modeChip=$('#ssModeChip');if(modeTitle)modeTitle.textContent=ssDemo?'Demo store':'Real store';if(modeDesc)modeDesc.textContent=ssDemo?'Practice safely with sample data.':'Your own inventory and sales.';if(modeChip){modeChip.textContent=ssDemo?'Demo':'Real store';modeChip.dataset.demo=String(ssDemo);}
+  const labels={today:'Dashboard',pos:'Billing',saleshist:'Sales',orders:'Orders',replenishment:'Replenishment'};
+  const make=g=>`
     <div class="sb-group">${g.group}</div>
     ${g.items.map(i=>`<button class="navitem ${S.page===i.id?'active':''}" data-nav="${i.id}">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${i.icon}"/></svg>
-      <span>${i.label}</span>${counts[i.id]?`<span class="cnt">${counts[i.id]}</span>`:''}
-    </button>`).join('')}`).join('');
+      <span>${labels[i.id]||i.label}</span>${counts[i.id]?`<span class="cnt">${counts[i.id]}</span>`:''}
+    </button>`).join('')}`;
+  $('#sbNav').innerHTML=groups.map(make).join('')+'<details class="ss-advanced" '+(advanced.some(i=>i.id===S.page)?'open':'')+'><summary>More tools & insights</summary>'+make({group:'',items:advanced})+'</details>';
 }
 
 function go(page,opts={}){
@@ -2647,10 +2657,11 @@ document.addEventListener('click',e=>{
       setTimeout(()=>{S.loading=false;$('#content').style.opacity='1';render();toast('Demo data refreshed')},600); break;
 
     case 'reset-demo':
-      if(DB.clean){toast('Real inventory mode. Demo reset is disabled.');break;}
+      if(!ssDemo||DB.clean){toast('Real inventory mode. Demo reset is disabled.');break;}
       modal({title:'Reset demo data?',body:`<p style="margin-top:0">This restores every generated product, purchase order, approval and waste record to the state you first saw. Nothing outside this browser session is affected.</p>`,
         foot:`<button class="btn" data-act="close-modal">Cancel</button><button class="btn primary" data-act="reset-confirm">Reset demo data</button>`}); break;
     case 'reset-confirm':
+      if(!ssDemo)break;
       if(E.sales.length||DB.inventory.some(i=>i.id!==i.store+'-'+i.sku)){closeModal();toast('Reset blocked: this device contains registered products or receipts.','err');break;}
       resetDB(); ssApplied={}; Object.assign(S,{store:'ALL',product:null,invSearch:'',invCat:'ALL',invSup:'ALL',invStatus:'ALL',poTab:'Draft'});
       closeModal(); buildStoreSel(); renderNav(); go('overview'); toast('Demo data reset'); break;
@@ -3855,7 +3866,7 @@ buildStoreSel();
 const E={store:null,q:'',cart:[],cd:{t:'%',v:0},method:'Cash',tender:'',ref:'',hq:'',sales:[]};
 let ssDBPromise=null;
 const idb=()=>ssDBPromise||(ssDBPromise=new Promise((ok,no)=>{
- const r=indexedDB.open('smartstock_epos',2);
+ const r=indexedDB.open(ssDemo?'smartstock_epos_demo_v1':'smartstock_epos',2);
  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('sales'))r.result.createObjectStore('sales',{keyPath:'id'});if(!r.result.objectStoreNames.contains('workspace'))r.result.createObjectStore('workspace');};
  r.onsuccess=()=>{r.result.onversionchange=()=>{r.result.close();ssDBPromise=null;ssReady=false;toast('Database changed. Reopen this app.','err');};ok(r.result);};
  r.onerror=()=>{ssDBPromise=null;no(r.error);};r.onblocked=()=>{toast('Close other SmartStock tabs to upgrade local storage.','err');};
@@ -3904,8 +3915,8 @@ function ssRestore(raw){
 async function eInit(){
  try{
   const local=await ssReadLocal();let raw=local.raw;
-  if(!raw){try{raw=localStorage.getItem(SS_STATE_KEY);}catch(e){}}
-  ssRestore(raw);E.sales=local.receipts;if(!raw&&!E.sales.length)ssBlankWorkspace();ssEnsureCatalogue();
+  if(!raw&&!ssDemo){try{raw=localStorage.getItem(SS_STATE_KEY);}catch(e){}}
+  ssRestore(raw);E.sales=local.receipts;if(!raw&&!E.sales.length&&!ssDemo)ssBlankWorkspace();ssEnsureCatalogue();
   E.sales.sort((a,b)=>a.ts-b.ts).forEach(s=>{
    const previous=ssApplied[s.id]===true,active=!s.voided;
    if(previous!==active)eApply(s,active?1:-1);
@@ -3914,6 +3925,7 @@ async function eInit(){
   const initial=ssRaw();await ssLocalWrite(initial);ssLastSaved=ssQueued=initial;ssReady=true;
  }catch(e){toast('Local data unavailable — billing disabled: '+esc(e.message),'err');}
  renderNav();go('today');
+ if(ssMode!=='welcome')showView('app');
 }
 async function ssCommitReceipt(s,sign){
  const before=ssRaw();await ssQueue;
@@ -4248,8 +4260,9 @@ function todayGreen(g){
     <div class="tday-ok">No order required</div></div>`;
 }
 function ssHomeSales(){const day=ssUKDay(),receipts=E.sales.filter(s=>!s.voided&&ssUKDay(s.ts)===day&&(S.store==='ALL'||s.store===S.store));return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Today’s recorded sales</h3><div class="sub">UK trading date · '+esc(day)+' · device receipts</div></div><button class="btn sm" data-nav="saleshist">Sales history</button></div><div class="panel-body"><div class="row" style="flex-wrap:wrap;gap:12px"><div><div class="muted tiny">Revenue</div><b style="font-size:22px">'+money(sum(receipts.map(s=>s.total)))+'</b></div><div><div class="muted tiny">Transactions</div><b style="font-size:22px">'+receipts.length+'</b></div><button class="btn" onclick="ssViewCloudSales()">View cloud sales</button></div></div></div>';}
+function ssQuickActions(){return '<div class="ss-quick"><button class="btn primary" data-nav="pos">Start billing</button><button class="btn" data-act="add-product">Add product</button><button class="btn" data-act="import-csv">Import inventory</button><button class="btn" onclick="importModal(\'sales\')">Import sales</button><button class="btn" data-nav="replenishment">Plan next order</button><button class="btn" onclick="ssaOpen(\'shop\')">Ask assistant</button></div>';}
 function pageToday(){
-  if(DB.clean&&!DB.inventory.length)return pageHead('Welcome to SmartStock','Your real workspace starts at zero.')+ssHomeSales()+'<div class="panel"><div class="panel-body"><h3>Add your first product</h3><p>0 products · 0 stock · 0 demo sales</p><div class="row" style="flex-wrap:wrap"><button class="btn primary" data-act="add-product">Add product</button><button class="btn" data-act="import-csv">Import inventory CSV</button></div></div></div>';
+  if(DB.clean&&!DB.inventory.length)return pageHead('Welcome to SmartStock','Your real workspace starts at zero.')+ssQuickActions()+ssHomeSales()+'<div class="panel"><div class="panel-body"><h3>Add your first product</h3><p>0 products · 0 stock · 0 demo sales</p><div class="row" style="flex-wrap:wrap"><button class="btn primary" data-act="add-product">Add product</button><button class="btn" data-act="import-csv">Import inventory CSV</button></div></div></div>';
   const D=todayData(), h=DB.clean?new Date().getHours():AI_NOW.getHours();
   const pend=D.reds.filter(r=>!r.approved), done=D.reds.length-pend.length;
   const val=sum(pend.map(r=>recQty(r)*r.it.cost));
@@ -4262,7 +4275,7 @@ function pageToday(){
   return pageHead(`Good ${h<12?'morning':h<17?'afternoon':'evening'}`,
       `${(DB.clean?new Date():TODAY).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})} · ${S.store==='ALL'?'all stores':storeOf(S.store).name}`,
       `<button class="btn ssa-launch" onclick="ssaOpen(\'shop\')">✦ Ask SmartStock</button><button class="btn" data-nav="overview">Sales &amp; reports</button>`)+
-  `${ssHomeSales()}${flowStrip()}<div class="tday-sum">${sum1}</div>
+  `${ssQuickActions()}${ssHomeSales()}${flowStrip()}<div class="tday-sum">${sum1}</div>
    <section class="tday-sec"><div class="tday-h red"><span>🔴</span><h2>Action required</h2><em>${pend.length}</em>
       ${pend.length>1?`<button class="btn sm primary" data-ai="approve-all">Order all ${pend.length} · ${money(val)}</button>`:''}</div>
      ${D.reds.length?RV.map(todayRed).join(''):`<div class="tday-none">✓ Nothing is about to run out.</div>`}
@@ -4556,6 +4569,7 @@ async function ssCloudHash(data){const b=await crypto.subtle.digest('SHA-256',ne
 async function ssCloudReadBase(){const d=await idb();return new Promise((ok,no)=>{const t=d.transaction('workspace','readonly'),r=t.objectStore('workspace').get('cloud-base');r.onsuccess=()=>ok(r.result||null);r.onerror=()=>no(r.error);});}
 async function ssCloudWriteBase(meta){const d=await idb();await new Promise((ok,no)=>{const t=d.transaction('workspace','readwrite');t.objectStore('workspace').put(meta,'cloud-base');t.oncomplete=ok;t.onabort=()=>no(t.error||Error('Sync metadata save failed'));t.onerror=()=>no(t.error);});ssCloudBase=meta;ssCloudRev=meta.revision;}
 async function ssCloudRequest(method='GET',body,report=''){
+ if(ssDemo||ssMode==='welcome')throw Error('Shared workspace is available only in real store mode.');
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
  try{const r=await fetch('/api/sync'+(report?'?report='+encodeURIComponent(report):''),{method,cache:'no-store',headers:{'Authorization':'Bearer '+ssCloudKey,'Content-Type':'application/json'},...(body?{body}:{}),signal:controller.signal});
  let j;try{j=await r.json();}catch(e){throw Error('Backend unavailable; check database deployment.');}
@@ -4616,12 +4630,14 @@ function ssBackup(){
  a.href=url;a.download='smartstock-device-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function ssCloudModal(){
+ if(ssDemo)return toast('Demo is isolated. Switch to Real Store to connect.');
  modal({title:'Shared workspace · desktop + mobile',sub:'Use the same private store access key on both devices',body:'<p>Status: <b id="ssCloudStatus">'+esc(ssCloudText)+'</b></p><label class="field"><span>Store access key (configured on Vercel)</span><input type="password" id="ssCloudInput" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste private access key"></label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:auto;min-height:0" onchange="document.getElementById(\'ssCloudInput\').type=this.checked?\'text\':\'password\'">Show access key</label><p class="tiny muted">Connect the main till first, then join from the second device. Online changes sync automatically and a clean device checks for updates every 15 seconds. Offline records stay local. One active billing till is recommended; concurrent changes need reconciliation. The key stays in session storage; re-enter when the session ends.</p><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssCloudConnect()">Connect / sync now</button><button class="btn" onclick="ssCloudRestore()">Join existing workspace</button><button class="btn" onclick="ssBackup()">Export local backup</button><button class="btn" onclick="ssCloudDisconnect()">Disconnect</button></div><div id="ssCloudMessage" class="muted tiny" style="margin-top:12px"></div>'});
 }
 function ssCloudMsg(t){const el=$('#ssCloudMessage');if(el)el.textContent=t;}
 function ssCloudDisconnect(){ssCloudEpoch++;ssCloudKey='';ssCloudBlocked=true;clearTimeout(ssCloudTimer);try{sessionStorage.removeItem('ss_cloud_session');}catch(e){}ssCloudStatus('Local only');ssCloudMsg('Disconnected. Local records retained.');}
 function ssRememberSession(){try{sessionStorage.setItem('ss_cloud_session',ssCloudKey);}catch(e){}}
 async function ssCloudConnect(auto=false){
+ if(ssDemo||ssMode==='welcome')return;
  if(!ssReady||ssCloudSending||ssBusy)return;
  const k=ssNormalizeAccessKey(auto?ssCloudKey:$('#ssCloudInput')?.value.trim()||ssCloudKey);if(!k){ssCloudMsg('Enter the store access key.');return;}
  ssCloudKey=k;ssCloudBlocked=true;ssCloudSending=true;const epoch=++ssCloudEpoch;ssCloudStatus('Connecting…');
@@ -4638,6 +4654,7 @@ async function ssCloudConnect(auto=false){
  if(epoch===ssCloudEpoch&&!ssCloudBlocked){await ssCloudPush();ssCloudMsg(ssCloudText);}
 }
 async function ssCloudRestore(){
+ if(ssDemo||ssMode==='welcome')return;
  if(!ssReady||ssCloudSending||ssBusy)return;
  if(E.cart.length){ssCloudMsg('Finish or clear the open cart before joining.');return;}
  const k=ssNormalizeAccessKey($('#ssCloudInput')?.value.trim()||ssCloudKey);if(!k){ssCloudMsg('Enter the store access key.');return;}
@@ -4679,7 +4696,7 @@ window.addEventListener('offline',()=>{if(ssCloudKey)ssCloudStatus('Offline · l
 setInterval(()=>{if(ssCloudKey&&!ssCloudBlocked&&document.visibilityState==='visible')ssCloudPush()},15000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&ssCloudKey&&!ssCloudBlocked)ssCloudPush();});
 
-eInit().then(()=>{try{ssCloudKey=sessionStorage.getItem('ss_cloud_session')||'';}catch(e){}if(ssCloudKey&&navigator.onLine)ssCloudConnect(true);else if(ssCloudKey){ssCloudBlocked=true;ssCloudStatus('Offline · reconnect when online');}});
+if(ssMode!=='welcome')eInit().then(()=>{if(ssDemo){ssCloudStatus('Demo · local only');return;}try{ssCloudKey=sessionStorage.getItem('ss_cloud_session')||'';}catch(e){}if(ssCloudKey&&navigator.onLine)ssCloudConnect(true);else if(ssCloudKey){ssCloudBlocked=true;ssCloudStatus('Offline · reconnect when online');}});
 </script>
 <script>
 
