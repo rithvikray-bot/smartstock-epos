@@ -6,6 +6,9 @@
     "api/sync.js": {
       "includeFiles": "db/schema.sql",
       "maxDuration": 60
+    },
+    "api/assistant.js": {
+      "maxDuration": 30
     }
   },
   "headers": [
