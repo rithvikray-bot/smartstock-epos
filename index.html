@@ -1712,21 +1712,43 @@ function ssManualPanel(it,rec){
 function ssManualExplain(it,rec){modal({title:'Manual reorder calculation',sub:esc(it.name),body:'<p>'+esc(rec.reason)+'</p><p>Stock '+it.stock+' + approved incoming '+rec.onOrder+' = '+rec.inventoryPosition+' units. Reorder point '+rec.reorderPoint+'; target '+rec.target+'. Rounded to pack size '+rec.pack+' and supplier minimum '+rec.moq+': <b>'+rec.qty+' units</b>.</p>',foot:'<button class="btn primary" onclick="importModal(\'sales\')">Import sales history</button><button class="btn" data-act="close-modal">Close</button>'});}
 
 /* Custom next-delivery coverage planner: independent of automatic reorder trigger. */
+/* Free adaptive demand model. Relative weekday offsets preserve chronological alignment. */
+function ssAdaptivePredict(h,kind,n){
+ const a=k=>{const x=h.slice(-k);return x.reduce((s,v)=>s+v,0)/x.length;};
+ const mean=.5*a(7)+.3*a(14)+.2*a(30);
+ if(kind==='weighted')return mean;
+ if(kind==='seasonal'){const x=[];for(let i=h.length-7+(n%7);i>=0;i-=7)x.push(h[i]);return x.length?.8*x.reduce((s,v)=>s+v,0)/x.length+.2*mean:mean;}
+ const old=h.slice(-14,-7).reduce((s,v)=>s+v,0)/7;
+ return mean*Math.max(.75,Math.min(1.25,old>0?a(7)/old:1));
+}
+function ssAdaptive(h,days){
+ const kinds=['weighted','seasonal','trend'], names={weighted:'Weighted moving average',seasonal:'Weekly seasonal model',trend:'Trend-adjusted average'};
+ const split=Math.max(14,h.length-14), scores={};let best='weighted',lowest=Infinity;
+ // Select on earlier rolling origins, evaluate on a separate final window.
+ const selectEnd=h.length>=42?split:14;
+ for(const k of kinds){let err=0;for(let i=14;i<selectEnd;i++)err+=Math.abs(h[i]-ssAdaptivePredict(h.slice(0,i),k,0));scores[k]=err;if(err<lowest){lowest=err;best=k;}}
+ if(h.length<42)best='weighted';
+ let error=0,actual=0,count=0;
+ if(h.length>=28){for(let i=split;i<h.length;i++){error+=Math.abs(h[i]-ssAdaptivePredict(h.slice(0,i),best,0));actual+=h[i];count++;}}
+ return {name:names[best],daily:Array.from({length:days},(_,i)=>ssAdaptivePredict(h,best,i)),wape:count&&actual>0?100*error/actual:null,count};
+}
+
 function ssNextCoverage(it,days,mult){
  const rec=recommend(it,mult); if(rec.manual)return null;
  const lead=Math.max(0,rec.lead), d=rec.dailyDemand, pack=Math.max(1,rec.pack), moq=rec.moq||0;
  const anchor=ssHistoryAnchor(it.store,it.sku), arrival=addDays(anchor,lead), end=addDays(arrival,days);
  const inbound=inboundLines(it.store,it.sku).filter(x=>Number.isFinite(+x.eta)&&+x.eta>=+anchor&&+x.eta<=+arrival).sort((a,b)=>a.eta-b.eta);
+ const model=ssAdaptive(ssForecastHistory(it.store,it.sku),Math.ceil(lead)+days+1);const demand=(from,to)=>{let v=0;for(let i=Math.floor(from);i<to;i++)v+=(Math.min(to,i+1)-Math.max(from,i))*model.daily[i]*mult;return v;};
  let balance=it.stock,short=0,last=0;
- for(const x of inbound){const t=Math.max(last,Math.min(lead,(x.eta-anchor)/86400000));const need=d*(t-last);short+=Math.max(0,need-balance);balance=Math.max(0,balance-need)+x.qty;last=t;}
- const wait=d*(lead-last);short+=Math.max(0,wait-balance);balance=Math.max(0,balance-wait);
- const target=Math.ceil(d*days+rec.safety),gap=Math.max(0,target-balance);
+ for(const x of inbound){const t=Math.max(last,Math.min(lead,(x.eta-anchor)/86400000));const need=demand(last,t);short+=Math.max(0,need-balance);balance=Math.max(0,balance-need)+x.qty;last=t;}
+ const wait=demand(last,lead);short+=Math.max(0,wait-balance);balance=Math.max(0,balance-wait);
+ const predicted=demand(lead,lead+days),target=Math.ceil(predicted+rec.safety),gap=Math.max(0,target-balance);
  const qty=gap>0?Math.ceil(Math.max(gap,moq)/pack)*pack:0;
- return {days,d,lead,arrival,end,balance,short,qty,pack,moq,target,safety:rec.safety,incoming:sum(inbound.map(x=>x.qty)),later:rec.onOrder-sum(inbound.map(x=>x.qty)),draft:plannedUnits(it.store,it.sku)};
+ return {days,d,lead,arrival,end,balance,short,qty,pack,moq,target,predicted,model,safety:rec.safety,incoming:sum(inbound.map(x=>x.qty)),later:rec.onOrder-sum(inbound.map(x=>x.qty)),draft:plannedUnits(it.store,it.sku)};
 }
 function ssCoveragePanel(it){
  const days=Number(S.rpDays)||2,M=ssNextCoverage(it,days,S.rpMult);
- return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Next predicted order</h3><div class="sub">'+esc(it.name)+' · choose sales coverage after the next delivery</div></div><label class="field"><span>Days of sales after delivery (1–90)</span><input id="ssCoverageDays" type="number" min="1" max="90" step="1" value="'+days+'"></label></div><div class="panel-body">'+(M?'<div class="row" style="gap:16px;flex-wrap:wrap">'+rpStat('Forecast sales',Math.ceil(M.d*days)+' units',days+' days × '+r1(M.d)+' per day')+rpStat('Expected stock at delivery',r1(M.balance)+' units',fmtDate(M.arrival))+rpStat('Recommended next order',M.qty+' units',Math.ceil(M.qty/M.pack)+' packs')+rpStat('Estimated cost',money(M.qty*it.cost),'')+'</div><div class="why" style="margin-top:12px">Target '+M.target+' units including '+M.safety+' safety units; subtract expected stock at arrival, round to pack size '+M.pack+' and MOQ '+M.moq+'. Approved inbound due by arrival: '+M.incoming+' units. Later or overdue inbound excluded: '+M.later+' units (review separately). Unapproved draft units: '+M.draft+'. Coverage until '+fmtDate(M.end)+'.</div>'+(M.short>0?'<div class="notice">Potential shortage before delivery: '+Math.ceil(M.short)+' units. Arrange an earlier top-up; the next order cannot recover missed sales.</div>':'')+(M.draft>0?'<p class="tiny muted">Review existing draft orders before creating another.</p>':'')+'<p class="tiny muted">Scenario estimate using recent sales and selected demand multiplier. Later deliveries are not assumed available; review expiry and accepted waste actions before ordering. Source: '+esc(ssHistoryInfo(it.store,it.sku).source)+'.</p><button id="ssCoveragePO" class="btn primary" '+(M.qty>0?'':'disabled')+'>Review predicted order</button>':'<p>No reliable forecast yet. Import at least 14 consecutive completed trading days.</p>')+'</div></div>';
+ return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Next predicted order</h3><div class="sub">'+esc(it.name)+' · choose sales coverage after the next delivery</div></div><label class="field"><span>Days of sales after delivery (1–90)</span><input id="ssCoverageDays" type="number" min="1" max="90" step="1" value="'+days+'"></label></div><div class="panel-body">'+(M?'<div class="row" style="gap:16px;flex-wrap:wrap">'+rpStat('Forecast sales',Math.ceil(M.predicted)+' units',days+' days · '+esc(M.model.name))+rpStat('Expected stock at delivery',r1(M.balance)+' units',fmtDate(M.arrival))+rpStat('Recommended next order',M.qty+' units',Math.ceil(M.qty/M.pack)+' packs')+rpStat('Estimated cost',money(M.qty*it.cost),'')+'</div><div class="why" style="margin-top:12px">Target '+M.target+' units including '+M.safety+' safety units; subtract expected stock at arrival, round to pack size '+M.pack+' and MOQ '+M.moq+'. Approved inbound due by arrival: '+M.incoming+' units. Later or overdue inbound excluded: '+M.later+' units (review separately). Unapproved draft units: '+M.draft+'. Coverage until '+fmtDate(M.end)+'.</div>'+(M.short>0?'<div class="notice">Potential shortage before delivery: '+Math.ceil(M.short)+' units. Arrange an earlier top-up; the next order cannot recover missed sales.</div>':'')+(M.draft>0?'<p class="tiny muted">Review existing draft orders before creating another.</p>':'')+'<p class="tiny muted">Selected model: '+esc(M.model.name)+'. '+(M.model.wape===null?'Not enough nonzero held-out sales to measure error.':'Held-out one-day WAPE: '+M.model.wape.toFixed(1)+'% over '+M.model.count+' days (lower is better; not a guarantee).')+' Forecast uses recent sales and selected demand multiplier. Later deliveries are not assumed available; review expiry and accepted waste actions before ordering. Source: '+esc(ssHistoryInfo(it.store,it.sku).source)+'.</p><button id="ssCoveragePO" class="btn primary" '+(M.qty>0?'':'disabled')+'>Review predicted order</button>':'<p>No reliable forecast yet. Import at least 14 consecutive completed trading days.</p>')+'</div></div>';
 }
 function ssReviewCoverage(){
  const it=DB.inventory.find(i=>i.id===S.rpId);if(!it)return;
