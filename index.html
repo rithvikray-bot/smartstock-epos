@@ -1743,9 +1743,9 @@ function ssAdaptive(h,days){
  return {name:names[best],daily:Array.from({length:days},(_,i)=>ssAdaptivePredict(h,best,i)),wape:count&&actual>0?100*error/actual:null,count};
 }
 
-function ssNextCoverage(it,days,mult){
+function ssNextCoverage(it,days,mult,deliveryLead){
  const rec=recommend(it,mult); if(rec.manual)return null;
- const lead=Math.max(0,rec.lead), d=rec.dailyDemand, pack=Math.max(1,rec.pack), moq=rec.moq||0;
+ const lead=Math.max(0,deliveryLead??rec.lead), d=rec.dailyDemand, pack=Math.max(1,rec.pack), moq=rec.moq||0;
  const anchor=ssHistoryAnchor(it.store,it.sku), arrival=addDays(anchor,lead), end=addDays(arrival,days);
  const inbound=inboundLines(it.store,it.sku).filter(x=>Number.isFinite(+x.eta)&&+x.eta>=+anchor&&+x.eta<=+arrival).sort((a,b)=>a.eta-b.eta);
  const model=ssAdaptive(ssForecastHistory(it.store,it.sku),Math.ceil(lead)+days+1);const demand=(from,to)=>{let v=0;for(let i=Math.floor(from);i<to;i++)v+=(Math.min(to,i+1)-Math.max(from,i))*model.daily[i]*mult;return v;};
@@ -1756,13 +1756,26 @@ function ssNextCoverage(it,days,mult){
  const qty=gap>0?Math.ceil(Math.max(gap,moq)/pack)*pack:0;
  return {days,d,lead,arrival,end,balance,short,qty,pack,moq,target,predicted,model,safety:rec.safety,incoming:sum(inbound.map(x=>x.qty)),later:rec.onOrder-sum(inbound.map(x=>x.qty)),draft:plannedUnits(it.store,it.sku)};
 }
+function ssDeliveryPlan(it){
+ const key=it.store+'|'+it.sup;
+ const cfg=DB.deliverySchedules?.[key]||[];
+ const anchor=ssHistoryAnchor(it.store,it.sku), min=Math.max(0,Number(supplier(it.sup).lead)||0);
+ let lead=min,days=Number(S.rpDays)||2;
+ if(cfg.length){for(let i=Math.ceil(min);i<Math.ceil(min)+7;i++){if(cfg.includes(addDays(anchor,i).getDay())){lead=i;break;}}for(let i=1;i<=7;i++){if(cfg.includes(addDays(anchor,lead+i).getDay())){days=i;break;}}}
+ return {key,cfg,lead,days};
+}
+function ssSetSchedule(){
+ const it=DB.inventory.find(i=>i.id===S.rpId);if(!it||!ssReady||ssBusy)return;
+ const plan=ssDeliveryPlan(it);DB.deliverySchedules=DB.deliverySchedules||{};DB.deliverySchedules[plan.key]=Array.from(document.querySelectorAll('[data-ss-delivery]:checked')).map(x=>Number(x.value));render();
+}
 function ssCoveragePanel(it){
- const days=Number(S.rpDays)||2,M=ssNextCoverage(it,days,S.rpMult);
- return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Next predicted order</h3><div class="sub">'+esc(it.name)+' · choose sales coverage after the next delivery</div></div><label class="field"><span>Days of sales after delivery (1–90)</span><input id="ssCoverageDays" type="number" min="1" max="90" step="1" value="'+days+'"></label></div><div class="panel-body">'+(M?'<div class="row" style="gap:16px;flex-wrap:wrap">'+rpStat('Forecast sales',Math.ceil(M.predicted)+' units',days+' days · '+esc(M.model.name))+rpStat('Expected stock at delivery',r1(M.balance)+' units',fmtDate(M.arrival))+rpStat('Recommended next order',M.qty+' units',Math.ceil(M.qty/M.pack)+' packs')+rpStat('Estimated cost',money(M.qty*it.cost),'')+'</div><div class="why" style="margin-top:12px">Target '+M.target+' units including '+M.safety+' safety units; subtract expected stock at arrival, round to pack size '+M.pack+' and MOQ '+M.moq+'. Approved inbound due by arrival: '+M.incoming+' units. Later or overdue inbound excluded: '+M.later+' units (review separately). Unapproved draft units: '+M.draft+'. Coverage until '+fmtDate(M.end)+'.</div>'+(M.short>0?'<div class="notice">Potential shortage before delivery: '+Math.ceil(M.short)+' units. Arrange an earlier top-up; the next order cannot recover missed sales.</div>':'')+(M.draft>0?'<p class="tiny muted">Review existing draft orders before creating another.</p>':'')+'<p class="tiny muted">Selected model: '+esc(M.model.name)+'. '+(M.model.wape===null?'Not enough nonzero held-out sales to measure error.':'Held-out one-day WAPE: '+M.model.wape.toFixed(1)+'% over '+M.model.count+' days (lower is better; not a guarantee).')+' Forecast uses recent sales and selected demand multiplier. Later deliveries are not assumed available; review expiry and accepted waste actions before ordering. Source: '+esc(ssHistoryInfo(it.store,it.sku).source)+'.</p><button id="ssCoveragePO" class="btn primary" '+(M.qty>0?'':'disabled')+'>Review predicted order</button>':'<p>No reliable forecast yet. Import at least 14 consecutive completed trading days.</p>')+'</div></div>';
+ const plan=ssDeliveryPlan(it),days=plan.days,M=ssNextCoverage(it,days,1,plan.lead);
+ const labels=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+ return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Next predicted order</h3><div class="sub">'+esc(it.name)+' · '+esc(supplier(it.sup).name)+'</div></div></div><div class="panel-body"><b>Which days do you receive deliveries?</b><div class="row" style="gap:10px;flex-wrap:wrap;margin:12px 0">'+[1,2,3,4,5,6,0].map(i=>'<label style="display:flex;gap:5px;align-items:center"><input style="width:auto;min-height:0" type="checkbox" data-ss-delivery value="'+i+'" '+(plan.cfg.includes(i)?'checked':'')+' onchange="ssSetSchedule()">'+labels[i]+'</label>').join('')+'</div><p class="tiny muted">Saved per store and supplier. Next available delivery respects supplier lead time.</p>'+(plan.cfg.length?'':'<label class="field"><span>Days of sales after delivery (1–90)</span><input id="ssCoverageDays" type="number" min="1" max="90" step="1" value="'+days+'"></label>')+(M?'<div class="row" style="gap:16px;flex-wrap:wrap;margin:15px 0">'+rpStat('Next delivery',fmtDate(M.arrival),'Coverage until '+fmtDate(M.end))+rpStat('Expected sales',Math.ceil(M.predicted)+' units',days+' days')+rpStat('Stock at delivery',r1(M.balance)+' units','Estimated')+rpStat('Order recommendation',M.qty+' units',money(M.qty*it.cost))+'</div>'+(M.short>0?'<div class="notice">Possible shortage before delivery: '+Math.ceil(M.short)+' units. Consider an earlier top-up.</div>':'')+(M.draft>0?'<p class="tiny muted">Existing draft orders: '+M.draft+' units. Review before ordering.</p>':'')+'<p class="tiny muted">Based on historical sales and weekday patterns. Live weather and sports effects are not included yet. Review expiry before ordering.</p><button id="ssCoveragePO" class="btn primary" '+(M.qty>0?'':'disabled')+'>Review predicted order</button>':'<p>Import at least 14 consecutive completed trading days to start forecasting.</p>')+'</div></div>';
 }
 function ssReviewCoverage(){
  const it=DB.inventory.find(i=>i.id===S.rpId);if(!it)return;
- const M=ssNextCoverage(it,Number(S.rpDays)||2,S.rpMult);if(!M||!M.qty)return;
+ const plan=ssDeliveryPlan(it),M=ssNextCoverage(it,plan.days,1,plan.lead);if(!M||!M.qty)return;
  ssProductPoModal(it.id);const q=$('#ssOrderQty');if(q)q.value=M.qty;
 }
 
@@ -1821,46 +1834,6 @@ function rpSection(it){
       <div class="tiny muted" style="margin-top:6px">Expected sales are what you are forecast to sell; the order is bigger because it also covers the delivery wait and a safety buffer. The source is ${ssHistoryInfo(it.store,it.sku).source}. The recommendation is a guide, not a guarantee.</div>
     </div>
 
-    <details ${sm} ${tg('rpCalc')}><summary ${sy}>Show Calculation</summary>
-      <div class="why" style="margin-top:12px">
-        <div class="stat-line"><span>Forecast demand per day</span><b>${r1(M.d)} units</b></div>
-        <div class="stat-line"><span>Lead-time demand (${rec.lead} days × ${r1(M.d)})</span><b>${Math.round(rec.leadDemand)}</b></div>
-        <div class="stat-line"><span>Review-period demand (${rec.cover} days × ${r1(M.d)})</span><b>+${Math.round(rec.coverDemand)}</b></div>
-        <div class="stat-line"><span>Safety stock (${CFG.safetyDays} days × ${r1(M.d)})</span><b>+${rec.safety}</b></div>
-        <div class="stat-line"><span><b>Target stock</b></span><b>${rec.target}</b></div>
-        <div class="stat-line"><span>− Current stock</span><b>−${it.stock}</b></div>
-        <div class="stat-line"><span>− Incoming stock</span><b>−${M.incoming}</b></div>
-        <div class="stat-line"><span><b>Raw order</b></span><b>${Math.round(M.rawOrder)}</b></div>
-        <div class="stat-line"><span>Pack size ${rec.pack} · supplier minimum (MOQ) ${rec.moq}</span><b>${rec.qty}</b></div>
-        <div class="stat-line" style="font-size:15px"><span><b>Recommended order</b></span><b style="color:var(--blue)">${rec.qty} units</b></div>
-      </div>
-      ${rec.qty===0&&M.rawOrder>0?`<div class="tiny muted" style="margin-top:8px">A shortfall exists, but stock plus incoming (${M.pos}) is still above the reorder point (${rec.reorderPoint}), so the rule says wait.</div>`:''}
-      ${rec.wasteNote?`<div class="notice" style="margin-top:10px">${esc(rec.wasteNote)}</div>`:''}
-      <div class="tiny muted" style="margin-top:8px">Target stock = demand over lead time + review period + safety stock. Order = target − current − incoming, rounded up to pack size and MOQ.</div>
-    </details>
-
-    <details ${sm} ${tg('rpSales')}><summary ${sy}>View Details — Sales &amp; chart</summary>
-      <div class="row" style="gap:16px;flex-wrap:wrap;margin:12px 0 8px">
-        ${rpStat('Last 7 days',num(M.s7)+' units')}${rpStat('Last 30 days',num(M.s30)+' units')}${rpStat('Last 90 days',num(M.s90)+' units')}
-        ${rpStat('Average per day',r1(M.s30/30)+' units','last 30 days')}
-        ${rpStat('Sales trend',M.trend>5?'▲ Rising':M.trend<-5?'▼ Falling':'► Steady',(M.trend>=0?'+':'')+r1(M.trend)+'% vs the week before',M.trend>5?'var(--emerald)':M.trend<-5?'var(--rose)':'')}</div>
-      ${rpChart(M)}<div class="tiny muted"><span style="color:var(--blue)">━</span> Actual daily sales (last 21 days) &nbsp; <span style="color:var(--amber,#D98B0B)">╍</span> Forecast per day (next 7 days) · synthetic demo data</div>
-    </details>
-
-    <details ${sm} ${tg('rpFc')}><summary ${sy}>View Details — Forecast, confidence &amp; when you run out</summary>
-      <div class="row" style="gap:16px;flex-wrap:wrap;margin:12px 0 8px">
-        ${rpStat('Next 7 days',Math.round(M.d*7)+' units')}${rpStat('Next 14 days',Math.round(M.d*14)+' units')}${rpStat('Next 30 days',Math.round(M.d*30)+' units')}
-        ${rpStat('Forecast confidence',M.conf,'')}</div>
-      <div class="tiny muted" style="margin-bottom:10px">${confWhy} Data quality: ${M.hist.length>=60?'good':'limited'}. Forecasts are estimates from recent sales, not a trained model.</div>
-      <div style="font-weight:700;margin-bottom:4px">${M.stockoutDate?(it.stock<=0?'You are out of stock now.':'Stock runs out in about '+r1(M.cover)+' days — around '+fmtDate(M.stockoutDate)+'.'):'No recent sales, so no stockout is expected.'} A new order takes ${rec.lead} day${rec.lead===1?'':'s'} to arrive.</div>
-      ${bar(isFinite(M.cover)?M.cover:0,rc[M.risk],'Your stock lasts')}${bar(rec.lead,'var(--slate,#8593AE)','Supplier lead time')}
-      <div style="margin-top:6px"><span class="badge ${M.risk==='High'?'b-out':M.risk==='Medium'?'b-low':'b-healthy'}">${M.risk} stockout risk</span> <span style="font-size:13.5px">${riskWhy}</span></div>
-    </details>
-
-    <details ${sm} ${tg('rpWhatIf')}><summary ${sy}>View Details — What If demand changes?</summary>
-      <div class="tiny muted" style="margin:10px 0 6px">Pick a scenario — the recommendation above updates automatically.</div>
-      <div class="row" style="gap:6px">${RP_SCEN.map(([m,l])=>`<button class="btn sm ${m===S.rpMult?'primary':''}" data-act="rp-scen" data-v="${m}">${l}</button>`).join('')}</div>
-    </details>
   </div>`;
 }
 const rawShort=M=>Math.max(0,Math.round(M.rawOrder));
@@ -1885,7 +1858,7 @@ function pageReplenishment(){
     ${kpiCard('Urgent lines',num(list.filter(x=>x.rec.status==='Urgent').length),'<span class="trend down">▼ Out of stock now</span>','')}
   </div>
 
-  ${sel?ssCoveragePanel(sel)+rpSection(sel):''}
+  ${sel?'<div class="panel" style="margin-bottom:12px"><div class="panel-body"><label class="field"><span>Select product</span><select id="rpSel">'+scoped.map(i=>'<option value="'+esc(i.id)+'" '+(i.id===sel.id?'selected':'')+'>'+esc(i.name)+' — '+esc(storeOf(i.store).city)+'</option>').join('')+'</select></label></div></div>'+ssCoveragePanel(sel):''}
   <div class="panel" style="margin-bottom:16px">
     <div class="panel-head"><div><h3>Next order — by supplier</h3><div class="sub">Everything currently recommended, consolidated the way you'll actually order it</div></div>
       <button class="btn sm" data-act="next-order-pdf" ${groups.length?'':'disabled'}>Download PDF</button></div>
