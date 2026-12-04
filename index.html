@@ -588,7 +588,7 @@ tbody tr:hover{background:var(--sunk)}
       <div class="tb-right">
         <select id="storeSel" style="width:auto;min-width:150px" class="hide-sm"></select>
         <button class="btn sm primary hide-sm" data-act="scan" title="Scan a barcode">📷 Scan</button>
-        <button id="ssCloudBadge" class="btn sm" onclick="ssCloudModal()">Shared workspace</button><button class="btn sm" onclick="ssOfflineModal()">Offline app</button>
+        <button class="btn sm ssa-launch" onclick="ssaOpen(S.page==='pos'?'pos':'shop')">✦ AI assistant</button><button id="ssCloudBadge" class="btn sm" onclick="ssCloudModal()">Shared workspace</button><button class="btn sm" onclick="ssOfflineModal()">Offline app</button>
         <button class="bell" data-act="notifs" aria-label="Notifications">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
           <span class="dot"></span>
@@ -1310,7 +1310,7 @@ function modal({title,sub,body,foot,wide}){
     ${foot?`<div class="modal-foot">${foot}</div>`:''}`;
   $('#overlay').hidden=false;
 }
-function closeModal(){ $('#overlay').hidden=true; stopCameraScan(); }
+function closeModal(){ $('#overlay').hidden=true; stopCameraScan(); if(typeof SSA!=='undefined'){SSA.epoch++;SSA.plan=null;ssaStopVoice();} }
 function toast(msg,kind='ok'){
   const el=document.createElement('div');
   el.className='toast';
@@ -3942,7 +3942,7 @@ function pagePOS(){
    `<select onchange="E.store=this.value;E.cart=[];E.tender=\'\';render()">${STORES.map(s=>`<option value="${s.id}" ${s.id===st?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`)+`
   <div class="ss-pos-layout">
    <div class="card" style="padding:16px"><input id="epQ" placeholder="Scan barcode or search name / SKU…" value="${esc(E.q)}" style="width:100%;margin-bottom:10px" oninput="E.q=this.value;$('#epRes').innerHTML=eResults()" onkeydown="eSearchKey(event)" enterkeyhint="search">
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><button class="btn sm primary" onclick="ssFocusScan(true)">Scanner input</button><button class="btn sm" onclick="scanModal(\'pos\')">Camera scan</button><button class="btn sm" onclick="productModal(null,{store:eStore(),sku:ssNewSku(String(Date.now())),pos:true})">Register product</button></div><p class="muted tiny">USB/Bluetooth HID: focus scanner input; set scanner suffix to Enter. Unknown codes open registration.</p><div id="epRes" style="max-height:560px;overflow:auto">${eResults()}</div></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><button class="btn sm primary" onclick="ssFocusScan(true)">Scanner input</button><button class="btn sm" onclick="scanModal(\'pos\')">Camera scan</button><button class="btn sm ssa-launch" onclick="ssaOpen(\'pos\')">🎙 Voice / AI cart</button><button class="btn sm" onclick="productModal(null,{store:eStore(),sku:ssNewSku(String(Date.now())),pos:true})">Register product</button></div><p class="muted tiny">USB/Bluetooth HID: focus scanner input; set scanner suffix to Enter. Unknown codes open registration.</p><div id="epRes" style="max-height:560px;overflow:auto">${eResults()}</div></div>
    <div class="card" style="padding:16px"><h3 style="margin:0 0 8px">Cart (${sum(E.cart.map(l=>l.qty))} items)</h3>
     ${E.cart.length?`<div class="ss-cart-scroll"><table style="width:100%"><thead><tr><th align="left">Item</th><th>Qty</th><th>Disc</th><th align="right">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">Cart is empty.</p>'}
     <hr><div style="display:flex;gap:8px;align-items:center">Order discount
@@ -4313,6 +4313,193 @@ NAV[0].items.unshift({id:'today',label:'Today',icon:'M12 3v2M12 19v2M4.2 4.2l1.4
 /* Private shared workspace. Revision-checked writes, automatic pull for clean devices.
    Concurrent edits are preserved locally for manual reconciliation. */
 let ssCloudKey='',ssCloudRev=0,ssCloudTimer=null,ssCloudSending=false,ssCloudBlocked=false,ssCloudLast='',ssCloudText='Local only',ssCloudNeedsSync=false,ssCloudBase=null,ssCloudEpoch=0;
+
+/* SmartStock assistant: local facts and confirmed, validated operations.
+   Optional online language model interprets wording only. It cannot write data. */
+const SSA={mode:'shop',store:'',messages:[],plan:null,busy:false,rec:null,voice:false,epoch:0,last:''};
+const SSA_HELP='Ask: How many Coca-Cola are in stock? What is low stock? What should I reorder? How much did we sell today? What is due in? Create a purchase order for 24 Coke. Receive 5 Coke into stock. Add 2 Coke to the cart. Use the product name, SKU or barcode. The assistant never completes payment or sends orders automatically.';
+function ssaNorm(s){return String(s||'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
+function ssaWordQty(s){const w={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,twenty:20};return String(s).replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty)\b/gi,v=>String(w[v.toLowerCase()]));}
+function ssaProducts(term,store){
+ const q=ssaNorm(term),compact=q.replace(/ /g,''),items=DB.inventory.filter(i=>i.store===store);
+ if(!q)return [];
+ const exact=items.filter(i=>[i.name,i.sku,i.barcode,cat(i.sku)?.barcode].some(v=>v&&ssaNorm(v)===q));if(exact.length)return exact;
+ const tokens=q.split(' ').filter(t=>t.length>1);
+ const found=items.filter(i=>{const n=ssaNorm(i.name);return n.includes(q)||n.replace(/ /g,'').includes(compact)||tokens.length>0&&tokens.every(t=>n.includes(t));});if(found.length)return found;
+ // Common spoken brand variants; keep multiple matches for explicit selection.
+ if(['coke','cocola','cocacola','coca cola'].includes(q)||['coke','cocola','cocacola'].includes(compact))return items.filter(i=>/coca\s*cola|coke/i.test(i.name));
+ return [];
+}
+function ssaParseItems(text){
+ const cleaned=ssaWordQty(text).replace(/\b(?:please|kindly|can you|could you|i need|i want|need to be added|needs to be added|need to add|into the cart|to the cart|to cart|to the bill|to bill|into stock|to stock|in stock|to inventory|into inventory|to the inventory|for me)\b/gi,' ').replace(/\b(?:units?|stocks?|pieces?|bottles?|items?|packs?)\b/gi,' ').trim();
+ return cleaned.split(/\s+(?:and|plus)\s+|[;,]/i).map(part=>{
+  let t=part.trim().replace(/^(?:add|receive|order|purchase|restock|put|increase|of|for)\s+/i,'').trim();
+  let m=t.match(/^(\d+)\s*(?:x\s+)?(.+)$/i);if(m)return {product:m[2].trim(),qty:Number(m[1])};
+  m=t.match(/^(.+?)\s+(?:x\s*)?(\d+)$/i);if(m)return {product:m[1].trim(),qty:Number(m[2])};
+  return {product:t,qty:null};
+ }).filter(x=>x.product);
+}
+function ssaLocalPlan(raw,mode){
+ const q=String(raw||'').trim(),n=ssaNorm(q),period=/\byesterday\b/.test(n)?'yesterday':/\b(?:last 7 days|this week|past week|weekly)\b/.test(n)?'week':/\b(?:last 30 days|this month|monthly)\b/.test(n)?'month':'today';
+ if(/^(?:hi|hello|hey|help|what can you do)$/.test(n))return {intent:'help',items:[],period};
+ if(/\b(?:delete|void|refund|cancel|pay|checkout|complete sale|charge card|clear cart|reset|approve|send order|set stock|remove stock)\b/.test(n))return {intent:'restricted',items:[],period};
+ const purchase=/\b(?:purchase order|supplier order|order from supplier|create (?:an? )?order|place (?:an? )?order|purchase bill)\b/.test(n);
+ const receive=/\b(?:receive|restock|stock delivery|delivery received|add .+ (?:to|into) (?:stock|inventory)|(?:stock|stocks) (?:need|needs) to be added|increase stock)\b/.test(n);
+ const cart=/\b(?:cart|customer bill|sales bill|sale bill|create (?:a )?bill|add to bill)\b/.test(n);
+ const add=/\b(?:add|put)\b/.test(n);
+ if(purchase||receive||cart||add){
+  let intent=purchase?'order':receive?'receive':cart?'cart':mode==='pos'?'cart':'clarify_add';
+  let body=q.replace(/\b(?:please|can you|could you|i want to|i need to)\b/gi,' ').trim().replace(/^(?:create|prepare|make|place)\s+(?:an?\s+)?(?:purchase order|supplier order|purchase bill|customer bill|sales bill|sale bill|bill|order)\s*(?:for|with)?\s*/i,'').replace(/^(?:receive|restock|add|put|increase stock by|order)\s+/i,'');
+  if(/\bpurchase bill\b/i.test(q)&&!/\bsupplier\b/i.test(q))intent='clarify_purchase';
+  const items=ssaParseItems(body);return {intent,items,period};
+ }
+ if(/(?:^|\b)(?:out of stock|stockouts?|zero stock|low stock|running low|below reorder)(?:\b|$)/.test(n))return {intent:/out of stock|stockout|zero stock/.test(n)?'out':'low',items:[],period};
+ if(/\b(?:what should i (?:order|reorder|buy)|what to order|reorder recommendations|replenishment|recommended orders|what needs ordering)\b/.test(n))return {intent:'reorder_list',items:[],period};
+ if(/\b(?:top sell|best sell|fastest sell|fast moving|most sold)/.test(n))return {intent:'top',items:[],period};
+ if(/\b(?:sales|revenue|turnover|profit|transactions|sold today|sold yesterday|sold this week|total sold)\b/.test(n)){
+  const p=q.match(/(?:how many|how much)\s+(.+?)\s+(?:did we sell|were sold|sold|have we sold)/i);
+  return {intent:p?'product_sales':'sales',items:p?[{product:p[1],qty:null}]:[],period};
+ }
+ if(/\b(?:expiry|expiring|expires|expired|best before)\b/.test(n))return {intent:'expiry',items:[],period};
+ if(/\b(?:inventory value|stock value|total stock|total inventory|how many products|how much stock do we have)\b/.test(n))return {intent:'value',items:[],period};
+ if(/\b(?:open orders|purchase orders|pending orders|what is due|what s due|incoming stock|deliveries|delivery dates)\b/.test(n))return {intent:'orders',items:[],period};
+ let intent='stock',term=q;
+ if(/\b(?:forecast|run out|stockout date|demand|reorder|how much should i order)\b/.test(n))intent='forecast';
+ else if(/\b(?:price|cost|selling price|retail price)\b/.test(n))intent='price';
+ else if(/\b(?:incoming|on order|on the way|arriving)\b/.test(n))intent='inbound';
+ term=term.replace(/^(?:please\s+)?(?:how many|how much|what is|what are|what's|check|show me|tell me|do we have|is there|when will|when does|what should i order for|how much should i order for)\s+/i,'').replace(/\b(?:units?|stocks?|stock level|stock|inventory|do we have|are left|are there|are in|in hand|on hand|in stock|available|left|remaining|run out|forecast|demand|reorder|price|cost|selling|retail|incoming|on order|on the way|arriving|of|for|the|is|are|will)\b/gi,' ').replace(/[?]/g,'').replace(/\s+/g,' ').trim();
+ if(!term)return {intent:'help',items:[],period};
+ return {intent,items:[{product:term,qty:null}],period};
+}
+function ssaMessage(role,message){SSA.messages.push({role,text:String(message).slice(0,6000)});if(SSA.messages.length>40)SSA.messages.splice(0,SSA.messages.length-40);ssaRender();}
+function ssaRender(){
+ const log=$('#ssaLog');if(!log)return;log.innerHTML=SSA.messages.map(m=>'<div class="ssa-msg '+(m.role==='user'?'ssa-user':'ssa-bot')+'"><small>'+ (m.role==='user'?'You':'SmartStock')+'</small><div>'+esc(m.text).replace(/\n/g,'<br>')+'</div></div>').join('');log.scrollTop=log.scrollHeight;
+ const box=$('#ssaPlan');if(!box)return;const p=SSA.plan;box.innerHTML='';
+ if(!p)return;
+ if(p.kind==='clarify'){box.innerHTML='<div class="notice"><b>Choose the operation</b><p>'+esc(p.message)+'</p><div class="row" style="flex-wrap:wrap">'+p.choices.map(c=>'<button class="btn" onclick="ssaChooseIntent(\''+c+'\')">'+({cart:'Add to POS cart',receive:'Receive stock',order:'Draft supplier order'}[c])+'</button>').join('')+'</div></div>';return;}
+ if(p.kind==='match'){box.innerHTML='<div class="notice"><b>Match products and quantities</b><p>Confirm the exact item; similar names can refer to different sizes or flavours.</p>'+p.entries.map((r,i)=>'<div style="margin:8px 0"><label class="field"><span>'+esc(r.term||'Product '+(i+1))+'</span><select id="ssaMatch'+i+'"><option value="">Select product</option>'+r.candidates.map(x=>'<option value="'+esc(x.id)+'" '+(r.candidates.length===1?'selected':'')+'>'+esc(x.name+' · '+x.sku+' · '+x.stock+' in stock')+'</option>').join('')+'</select></label>'+(p.write?'<label class="field"><span>Quantity (units)</span><input id="ssaQty'+i+'" type="number" min="1" max="100000" step="1" value="'+(Number.isSafeInteger(r.qty)&&r.qty>0?r.qty:'')+'"></label>':'')+'</div>').join('')+'<button class="btn primary" onclick="ssaResolveMatches()">Continue</button> <button class="btn" onclick="ssaCancel()">Cancel</button></div>';return;}
+ if(p.kind==='confirm'){
+  box.innerHTML='<div class="notice"><b>Review '+esc({cart:'POS cart',receive:'stock delivery',order:'draft purchase order'}[p.intent])+'</b><p>'+esc(storeOf(p.store)?.name||p.store)+'</p><div class="tw"><table><thead><tr><th>Product</th><th>Units</th><th>Recorded stock</th><th>Value</th></tr></thead><tbody>'+p.lines.map(l=>'<tr><td>'+esc(l.name)+'</td><td>'+l.qty+'</td><td>'+l.stock+'</td><td>'+money(l.qty*l.unit)+'</td></tr>').join('')+'</tbody></table></div><p><b>Total: '+money(sum(p.lines.map(l=>l.qty*l.unit)))+'</b></p>'+(p.intent==='receive'?'<label class="field"><span>Delivery invoice/reference (required)</span><input id="ssaRef" maxlength="80" placeholder="Invoice / delivery note"></label><p class="tiny muted">This records an unplanned delivery. To receive an existing approved order, use Purchase Orders → Receive delivery.</p>':p.intent==='order'?'<p class="tiny muted">Creates draft purchase order(s), grouped by registered supplier. Does not send, approve or receive an order. Check pack sizes and supplier minimums before approving.</p>':'<p class="tiny muted">Adds items to the cart only. Stock is deducted when you complete payment using the usual POS controls.</p>')+'<div class="row" style="flex-wrap:wrap"><button class="btn primary" onclick="ssaConfirm()">Confirm '+(p.intent==='cart'?'cart':p.intent==='receive'?'receipt':'draft order')+'</button><button class="btn" onclick="ssaCancel()">Cancel</button></div></div>';
+ }
+}
+function ssaCancel(){SSA.plan=null;ssaRender();}
+function ssaOpen(mode='shop'){
+ if(!ssReady)return toast('Device storage is not ready.','err');SSA.mode=mode;SSA.store=mode==='pos'?eStore():S.store==='ALL'?STORES[0].id:S.store;SSA.plan=null;SSA.epoch++;
+ if(!SSA.messages.length)SSA.messages.push({role:'assistant',text:SSA_HELP});
+ modal({wide:true,title:'SmartStock AI assistant',sub:'Chat or speak · grounded in your device’s current shop records',body:
+ '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="ssaStore" onchange="ssaChangeStore(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===SSA.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="ssa-switch"><input type="checkbox" id="ssaVoice" '+(SSA.voice?'checked':'')+' onchange="SSA.voice=this.checked"> Read responses aloud</label></div>'+
+ '<div id="ssaLog" class="ssa-log" aria-live="polite"></div><div id="ssaPlan"></div><div class="ssa-chips"><button class="btn sm" onclick="ssaQuick(\'What is low stock?\')">Low stock</button><button class="btn sm" onclick="ssaQuick(\'What should I reorder?\')">Reorder</button><button class="btn sm" onclick="ssaQuick(\'Sales today\')">Sales today</button><button class="btn sm" onclick="ssaQuick(\'Open purchase orders\')">Incoming orders</button></div>'+
+ '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaSend(true)">Interpret with online AI</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Online AI sends only your command text to Vercel AI Gateway; shop records stay on the device. Online AI requires a connected workspace and available credits. Do not include personal data or credentials.</p>',
+ foot:'<button class="btn" data-act="close-modal">Close</button>'});ssaRender();
+}
+function ssaChangeStore(store){SSA.store=store;SSA.plan=null;SSA.epoch++;ssaMessage('assistant','Store changed to '+(storeOf(store)?.name||store)+'.');}
+function ssaClearChat(){SSA.messages=[];SSA.plan=null;SSA.epoch++;ssaRender();}
+function ssaQuick(q){const input=$('#ssaInput');if(input){input.value=q;ssaSend(false);}}
+function ssaSpeak(t){if(!SSA.voice||!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(String(t).slice(0,450));u.lang='en-GB';speechSynthesis.speak(u);}catch(e){}}
+function ssaListen(){
+ const status=$('#ssaVoiceStatus'),R=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!R){if(status)status.textContent='Voice recognition is unavailable in this browser. Use the iPhone or Android keyboard microphone to dictate into the text box.';$('#ssaInput')?.focus();return;}
+ if(SSA.rec){try{SSA.rec.stop();}catch(e){}SSA.rec=null;return;}
+ try{const r=new R(),epoch=SSA.epoch;SSA.rec=r;r.lang='en-GB';r.continuous=false;r.interimResults=false;r.maxAlternatives=1;
+ r.onstart=()=>{if(status)status.textContent='Listening… speak your command.';if($('#ssaMic'))$('#ssaMic').textContent='Stop listening';};
+ r.onresult=e=>{if(epoch!==SSA.epoch)return;const input=$('#ssaInput');if(input){input.value=e.results[0][0].transcript;if(status)status.textContent='Transcript ready. Review the words, then tap Send.';}};
+ r.onerror=()=>{if(status)status.textContent='Microphone unavailable. Check permission or use keyboard dictation.';};
+ r.onend=()=>{if(SSA.rec===r)SSA.rec=null;if($('#ssaMic'))$('#ssaMic').textContent='🎙 Speak';};
+ r.start();}catch(e){SSA.rec=null;if(status)status.textContent='Voice recognition could not start. Use keyboard dictation.';}
+}
+function ssaStopVoice(){if(SSA.rec){try{SSA.rec.abort();}catch(e){}SSA.rec=null;}if(window.speechSynthesis)try{speechSynthesis.cancel();}catch(e){}}
+function ssaReply(t){ssaMessage('assistant',t);ssaSpeak(t);}
+function ssaSalesPeriod(period){const end=period==='yesterday'?ssDateShift(ssUKDay(),-1):ssUKDay(),start=period==='week'?ssDateShift(end,-6):period==='month'?ssDateShift(end,-29):end;return {start,end};}
+function ssaRead(intent,items,period,store){
+ const inv=DB.inventory.filter(i=>i.store===store),name=storeOf(store)?.name||store,range=ssaSalesPeriod(period),rs=E.sales.filter(r=>r.store===store&&!r.voided&&ssUKDay(r.ts)>=range.start&&ssUKDay(r.ts)<=range.end),fmt=(arr,fn)=>arr.slice(0,15).map(fn).join('\n')+(arr.length>15?'\n… '+(arr.length-15)+' more.':'');
+ let answer='';
+ if(intent==='help')return SSA_HELP;
+ if(intent==='restricted')return 'For safety, complete payments, voids, refunds, approvals, cancellations and stock corrections through their normal screens. I can prepare a cart, draft an order or receive a delivery with confirmation.';
+ if(intent==='sales')return name+' · '+range.start+' to '+range.end+'\nCompleted sales: '+rs.length+'\nRevenue: '+money(sum(rs.map(r=>r.total)))+'\nUnits: '+sum(rs.flatMap(r=>r.lines.map(l=>l.qty)))+'\nGross profit (recorded cost): '+money(sum(rs.map(saleProfit)))+'\nCompleted device receipts only; imported unit history is not revenue. '+ssCloudText+'.';
+ if(intent==='top'){const by=new Map();for(const r of rs)for(const l of r.lines){const x=by.get(l.sku)||{name:l.name,qty:0};x.qty+=l.qty;by.set(l.sku,x);}const top=[...by.values()].sort((a,b)=>b.qty-a.qty);return name+' · top products by completed receipt units, '+range.start+' to '+range.end+'\n'+(fmt(top,x=>x.name+': '+x.qty+' units')||'No completed sales in this period.');}
+ if(intent==='value')return name+'\nProducts: '+inv.length+'\nRecorded stock: '+sum(inv.map(i=>i.stock))+' units\nStock at cost: '+money(sum(inv.map(i=>i.stock*i.cost)))+'\nRetail value: '+money(sum(inv.map(i=>i.stock*i.price)));
+ if(intent==='low'||intent==='out'){const list=inv.filter(i=>intent==='out'?i.stock===0:i.stock<=i.reorder).sort((a,b)=>a.stock-b.stock);return name+' · '+list.length+' '+(intent==='out'?'out-of-stock':'at/below reorder point')+' products\n'+(fmt(list,i=>i.name+': '+i.stock+' on hand · reorder point '+i.reorder)||'None.');}
+ if(intent==='reorder_list'){const list=inv.map(i=>({i,r:recommend(i)})).filter(x=>x.r&&x.r.qty>0).sort((a,b)=>a.i.stock-b.i.stock);return name+' · '+list.length+' suggested orders\n'+(fmt(list,({i,r})=>i.name+': order '+r.qty+' units · '+(r.manual?'manual threshold':r.dailyDemand.toFixed(1)+' units/day'))||'No orders suggested.')+'\nDraft purchase orders remain uncommitted; review pending drafts before ordering.';}
+ if(intent==='orders'){const list=DB.pos.filter(p=>p.store===store&&OPEN_PO_STATUSES.includes(p.status));return name+' · '+list.length+' open purchase orders\n'+(fmt(list,p=>p.id+' · '+(supplier(p.sup)?.name||p.sup)+' · '+p.status+' · '+sum(p.lines.map(l=>poRemaining(l)))+' outstanding'+(INBOUND_STATUSES.includes(p.status)?' · ETA '+fmtDate(p.eta?new Date(p.eta):addDays(p.date,supplier(p.sup).lead)):''))||'No open purchase orders.');}
+ if(intent==='expiry'){const list=inv.filter(i=>i.stock>0&&daysToExpiry(i)<=14).sort((a,b)=>daysToExpiry(a)-daysToExpiry(b));return name+' · recorded expiry dates within 14 days\n'+(fmt(list,i=>i.name+': '+i.stock+' units · '+daysToExpiry(i)+' days remaining')||'None.')+'\nExpiry dates are recorded estimates unless actual best-before was entered.';}
+ for(const it of items){
+  const inc=onOrderUnits(it.store,it.sku),r=recommend(it);
+  if(intent==='stock')answer+=it.name+' · '+it.sku+'\nOn hand: '+it.stock+' units · '+statusOf(it)+'\nApproved incoming: '+inc+' units · reorder point '+it.reorder+'\n';
+  else if(intent==='price')answer+=it.name+'\nSelling price: '+money(it.price)+' · cost: '+money(it.cost)+'\n';
+  else if(intent==='inbound'){const lines=inboundLines(it.store,it.sku);answer+=it.name+': '+inc+' approved incoming units\n'+(lines.length?lines.map(l=>l.qty+' units · ETA '+fmtDate(l.eta)).join('\n'):'No approved incoming deliveries.')+'\n';}
+  else if(intent==='forecast')answer+=it.name+'\n'+(r.manual?'Only '+r.historyDays+' completed history days. Manual reorder rule: '+r.qty+' units; no reliable stockout date.':('Expected demand: '+r.dailyDemand.toFixed(1)+' units/day · stock cover '+(r.dailyDemand>0?(it.stock/r.dailyDemand).toFixed(1)+' days':'not estimable')+' · recommended order '+r.qty+' units.'))+'\n';
+  else if(intent==='product_sales'){const u=sum(rs.flatMap(s=>s.lines.filter(l=>l.sku===it.sku).map(l=>l.qty)));answer+=it.name+': '+u+' units in completed receipts, '+range.start+' to '+range.end+'. Imported totals not included here.\n';}
+ }
+ return answer.trim()||SSA_HELP;
+}
+function ssaValidatePlan(plan){
+ if(!plan||!['help','restricted','stock','price','inbound','forecast','sales','product_sales','top','value','low','out','reorder_list','orders','expiry','cart','receive','order','clarify_add','clarify_purchase'].includes(plan.intent))throw Error('Unsupported request. Try a specific shop question.');
+ if(!['today','yesterday','week','month'].includes(plan.period))plan.period='today';
+ if(!Array.isArray(plan.items)||plan.items.length>12)throw Error('Use at most 12 products in one command.');
+ for(const x of plan.items){if(!x||typeof x.product!=='string'||x.product.length>160)throw Error('Invalid product request.');if(x.qty!==null&&(!Number.isSafeInteger(x.qty)||x.qty<1||x.qty>100000))throw Error('Use a whole quantity from 1 to 100,000.');}
+ return plan;
+}
+function ssaHandle(plan){
+ plan=ssaValidatePlan(plan);SSA.plan=null;
+ if(plan.intent==='clarify_add'||plan.intent==='clarify_purchase'){
+  SSA.plan={kind:'clarify',original:plan,message:plan.intent==='clarify_purchase'?'A purchase bill could mean a supplier purchase order or a customer sale. Which do you want?':'Do you want to receive stock into inventory, prepare a supplier order or add items to a customer cart?',choices:plan.intent==='clarify_purchase'?['order','cart']:['receive','order','cart']};ssaRender();return;
+ }
+ const write=['cart','receive','order'].includes(plan.intent),needsItem=write||['stock','price','inbound','forecast','product_sales'].includes(plan.intent);
+ if(!needsItem){ssaReply(ssaRead(plan.intent,[],plan.period,SSA.store));return;}
+ if(!plan.items.length){ssaReply('Please include the product name and'+(write?' quantity.':' your question.'));return;}
+ const entries=plan.items.map(x=>({term:x.product,qty:x.qty,candidates:ssaProducts(x.product,SSA.store)}));
+ if(entries.some(x=>!x.candidates.length)){ssaReply('No matching product found for: '+entries.filter(x=>!x.candidates.length).map(x=>x.term).join(', ')+'. Check the selected store, enter a SKU/barcode, or register the product first.');return;}
+ SSA.plan={kind:'match',intent:plan.intent,period:plan.period,store:SSA.store,entries,write};
+ if(entries.every(x=>x.candidates.length===1&&(!write||Number.isSafeInteger(x.qty)&&x.qty>0)))ssaResolved(entries.map(x=>({it:x.candidates[0],qty:x.qty})));else ssaRender();
+}
+function ssaChooseIntent(intent){const p=SSA.plan;if(p?.kind!=='clarify'||!p.choices.includes(intent))return;ssaHandle({...p.original,intent});}
+function ssaResolveMatches(){const p=SSA.plan;if(p?.kind!=='match')return;const lines=p.entries.map((r,i)=>({it:DB.inventory.find(x=>x.id===$('#ssaMatch'+i)?.value&&x.store===p.store),qty:p.write?Number($('#ssaQty'+i)?.value):null}));if(lines.some(x=>!x.it||p.write&&(!Number.isSafeInteger(x.qty)||x.qty<1||x.qty>100000))){toast('Select each product and valid whole quantity.','err');return;}ssaResolved(lines);}
+function ssaResolved(lines){const p=SSA.plan;if(p?.kind!=='match')return;
+ if(!p.write){SSA.plan=null;ssaReply(ssaRead(p.intent,lines.map(l=>l.it),p.period,p.store));return;}
+ const merged=new Map();for(const l of lines){const i=l.it,old=merged.get(i.id);merged.set(i.id,{id:i.id,sku:i.sku,name:i.name,qty:l.qty+(old?.qty||0),stock:i.stock,unit:p.intent==='cart'?i.price:i.cost,sup:i.sup});}
+ const result=[...merged.values()];if(result.some(l=>l.qty>100000)){ssaReply('Combined quantity is too large.');SSA.plan=null;ssaRender();return;}
+ SSA.plan={kind:'confirm',intent:p.intent,store:p.store,lines:result};ssaRender();
+}
+async function ssaConfirm(){
+ const p=SSA.plan;if(p?.kind!=='confirm'||SSA.busy||ssBusy||!ssReady)return;
+ const ref=$('#ssaRef')?.value.trim()||'';if(p.intent==='receive'&&(!ref||ref.length>80||/[<>\x00-\x1f]/.test(ref)))return toast('Enter a valid delivery invoice/reference.','err');
+ if(!confirm('Confirm '+(p.intent==='cart'?'adding to the customer cart':p.intent==='receive'?'receiving this delivery into stock':'creating draft purchase order(s)')+'?'))return;
+ SSA.busy=true;const before=ssRaw();let outcome='';
+ try{
+  await ssQueue;const lines=p.lines.map(l=>{const i=DB.inventory.find(x=>x.id===l.id&&x.store===p.store);if(!i||i.stock!==l.stock||i.sup!==l.sup||(p.intent==='cart'?i.price:i.cost)!==l.unit)throw Error('Product details or stock changed. Review a new preview.');return {...l,it:i};});
+  if(p.intent==='cart'){
+   if(E.cart.length&&eStore()!==p.store)throw Error('Finish or clear the other store’s cart first.');
+   for(const l of lines){const existing=E.cart.find(x=>x.sku===l.sku);if((existing?.qty||0)+l.qty>l.it.stock)throw Error('Only '+l.it.stock+' '+l.name+' available.');}
+   E.store=p.store;for(const l of lines){const existing=E.cart.find(x=>x.sku===l.sku);if(existing)existing.qty+=l.qty;else E.cart.push({sku:l.sku,qty:l.qty,disc:0});}
+   SSA.plan=null;ssaMessage('assistant','Added '+sum(lines.map(l=>l.qty))+' units to cart. Complete payment normally.');closeModal();go('pos');return;
+  }
+  ssBusy=true;
+  if(p.intent==='receive'){ssApplyDelivery(null,lines.map(l=>({id:l.id,qty:l.qty})),ref);outcome='Delivery saved: '+sum(lines.map(l=>l.qty))+' units received. Stock and movement ledger updated.';}
+  else if(p.intent==='order'){
+   const groups=new Map();for(const l of lines){if(!supplier(l.it.sup))throw Error('Configure a supplier for '+l.name);if(!groups.has(l.it.sup))groups.set(l.it.sup,[]);groups.get(l.it.sup).push({sku:l.sku,name:l.name,qty:l.qty,cost:l.it.cost,received:0});}
+   const ids=[];for(const [sup,items] of groups){let id;do{id='PO-'+String(++DB.seq);}while(DB.pos.some(x=>x.id===id));DB.pos.unshift({id,store:p.store,sup,status:'Draft',date:new Date(),lines:items});ids.push(id);}outcome='Draft purchase order(s) created: '+ids.join(', ')+'. Review supplier terms and approve in Purchase Orders.';
+  }else throw Error('Unsupported action');
+  const raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBusy=false;ssScheduleCloud();SSA.plan=null;renderNav();render();ssaReply(outcome+' Saved locally; cloud synchronization follows when connected.');
+ }catch(e){if(ssBusy){ssRestore(before);ssBusy=false;}SSA.plan=null;ssaReply('Nothing committed: '+e.message);}finally{SSA.busy=false;}
+}
+async function ssaSend(online=false){
+ const input=$('#ssaInput');if(!input||SSA.busy)return;const q=input.value.trim();if(!q)return;input.value='';SSA.plan=null;SSA.last=q;ssaMessage('user',q);SSA.busy=true;const epoch=SSA.epoch;
+ try{
+  let p;
+  if(online){
+   if(!navigator.onLine||!ssCloudKey){ssaReply('Online AI needs internet and your shared workspace access key. Using local commands instead.');p=ssaLocalPlan(q,SSA.mode);}
+   else {
+    try{const c=new AbortController(),timeout=setTimeout(()=>c.abort(),20000);let r;try{r=await fetch('/api/assistant',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','Authorization':'Bearer '+ssCloudKey},body:JSON.stringify({message:q,mode:SSA.mode}),signal:c.signal});}finally{clearTimeout(timeout);}
+     const j=await r.json();if(!r.ok)throw Error(j.error||'AI unavailable');p=ssaValidatePlan(j.plan);
+    }catch(e){if(epoch!==SSA.epoch)return;ssaReply('Online AI unavailable: '+e.message+'. Using local command matching.');p=ssaLocalPlan(q,SSA.mode);}
+   }
+  }else p=ssaLocalPlan(q,SSA.mode);
+  if(epoch!==SSA.epoch||!$('#ssaLog')||$('#overlay').hidden)return;
+  ssaHandle(p);
+ }catch(e){if(epoch===SSA.epoch)ssaReply(e.message);}finally{SSA.busy=false;}
+}
+(()=>{const style=document.createElement('style');style.textContent='.ssa-log{max-height:280px;min-height:100px;overflow:auto;padding:10px;background:var(--sunk);border:1px solid var(--line);border-radius:12px;margin:12px 0}.ssa-msg{padding:10px 12px;border-radius:12px;margin:8px 0;max-width:92%;overflow-wrap:anywhere;font-size:13px;line-height:1.5}.ssa-msg small{display:block;font-weight:700;opacity:.8;margin-bottom:3px}.ssa-user{margin-left:auto;background:var(--blue);color:white}.ssa-bot{background:var(--paper);border:1px solid var(--line)}.ssa-toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.ssa-switch{display:flex;align-items:center;gap:6px;font-size:12px}.ssa-switch input{width:auto;min-height:0}.ssa-chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.ssa-launch{font-weight:700;color:var(--blue)}@media(max-width:600px){.ssa-log{max-height:230px}.ssa-msg{max-width:96%}}';document.head.append(style);})();
+
 function ssNormalizeAccessKey(v){return String(v||'').normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/[\s\u200b-\u200d\ufeff]/g,'').toLowerCase();}
 function ssCloudStatus(t){ssCloudText=t;const el=$('#ssCloudBadge');if(el)el.textContent=t;const status=$('#ssCloudStatus');if(status)status.textContent=t;}
 function ssSnapshot(){return JSON.parse(ssRaw());}
