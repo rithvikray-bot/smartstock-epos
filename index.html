@@ -4214,7 +4214,7 @@ function pageToday(){
     :`<b>Nothing needs ordering right now.</b> ${D.yellow.length?D.yellow.length+' to keep an eye on. ':''}${D.green.length} products are fine.`;
   return pageHead(`Good ${h<12?'morning':h<17?'afternoon':'evening'}`,
       `${(DB.clean?new Date():TODAY).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})} · ${S.store==='ALL'?'all stores':storeOf(S.store).name}`,
-      `<button class="btn" data-nav="overview">Sales &amp; reports</button>`)+
+      `<button class="btn ssa-launch" onclick="ssaOpen(\'shop\')">✦ Ask SmartStock</button><button class="btn" data-nav="overview">Sales &amp; reports</button>`)+
   `${ssHomeSales()}${flowStrip()}<div class="tday-sum">${sum1}</div>
    <section class="tday-sec"><div class="tday-h red"><span>🔴</span><h2>Action required</h2><em>${pend.length}</em>
       ${pend.length>1?`<button class="btn sm primary" data-ai="approve-all">Order all ${pend.length} · ${money(val)}</button>`:''}</div>
@@ -4327,7 +4327,7 @@ function ssaProducts(term,store){
  const tokens=q.split(' ').filter(t=>t.length>1);
  const found=items.filter(i=>{const n=ssaNorm(i.name);return n.includes(q)||n.replace(/ /g,'').includes(compact)||tokens.length>0&&tokens.every(t=>n.includes(t));});if(found.length)return found;
  // Common spoken brand variants; keep multiple matches for explicit selection.
- if(['coke','cocola','cocacola','coca cola'].includes(q)||['coke','cocola','cocacola'].includes(compact))return items.filter(i=>/coca\s*cola|coke/i.test(i.name));
+ const cola=q.match(/^(?:coke|cocola|cocacola|coca cola)(?: (.*))?$/);if(cola){const suffix=cola[1]||'';return items.filter(i=>{const n=ssaNorm(i.name);return /\bcoca cola\b|\bcoke\b|\bcocacola\b/.test(n)&&(!suffix||n.includes(suffix));});}
  return [];
 }
 function ssaParseItems(text){
@@ -4464,14 +4464,14 @@ async function ssaConfirm(){
  const p=SSA.plan;if(p?.kind!=='confirm'||SSA.busy||ssBusy||!ssReady)return;
  const ref=$('#ssaRef')?.value.trim()||'';if(p.intent==='receive'&&(!ref||ref.length>80||/[<>\x00-\x1f]/.test(ref)))return toast('Enter a valid delivery invoice/reference.','err');
  if(!confirm('Confirm '+(p.intent==='cart'?'adding to the customer cart':p.intent==='receive'?'receiving this delivery into stock':'creating draft purchase order(s)')+'?'))return;
- SSA.busy=true;const before=ssRaw();let outcome='';
+ SSA.busy=true;ssBusy=true;const before=ssRaw();let outcome='';
  try{
   await ssQueue;const lines=p.lines.map(l=>{const i=DB.inventory.find(x=>x.id===l.id&&x.store===p.store);if(!i||i.stock!==l.stock||i.sup!==l.sup||(p.intent==='cart'?i.price:i.cost)!==l.unit)throw Error('Product details or stock changed. Review a new preview.');return {...l,it:i};});
   if(p.intent==='cart'){
    if(E.cart.length&&eStore()!==p.store)throw Error('Finish or clear the other store’s cart first.');
    for(const l of lines){const existing=E.cart.find(x=>x.sku===l.sku);if((existing?.qty||0)+l.qty>l.it.stock)throw Error('Only '+l.it.stock+' '+l.name+' available.');}
    E.store=p.store;for(const l of lines){const existing=E.cart.find(x=>x.sku===l.sku);if(existing)existing.qty+=l.qty;else E.cart.push({sku:l.sku,qty:l.qty,disc:0});}
-   SSA.plan=null;ssaMessage('assistant','Added '+sum(lines.map(l=>l.qty))+' units to cart. Complete payment normally.');closeModal();go('pos');return;
+   SSA.plan=null;ssBusy=false;ssaMessage('assistant','Added '+sum(lines.map(l=>l.qty))+' units to cart. Complete payment normally.');closeModal();go('pos');return;
   }
   ssBusy=true;
   if(p.intent==='receive'){ssApplyDelivery(null,lines.map(l=>({id:l.id,qty:l.qty})),ref);outcome='Delivery saved: '+sum(lines.map(l=>l.qty))+' units received. Stock and movement ledger updated.';}
@@ -4480,7 +4480,7 @@ async function ssaConfirm(){
    const ids=[];for(const [sup,items] of groups){let id;do{id='PO-'+String(++DB.seq);}while(DB.pos.some(x=>x.id===id));DB.pos.unshift({id,store:p.store,sup,status:'Draft',date:new Date(),lines:items});ids.push(id);}outcome='Draft purchase order(s) created: '+ids.join(', ')+'. Review supplier terms and approve in Purchase Orders.';
   }else throw Error('Unsupported action');
   const raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBusy=false;ssScheduleCloud();SSA.plan=null;renderNav();render();ssaReply(outcome+' Saved locally; cloud synchronization follows when connected.');
- }catch(e){if(ssBusy){ssRestore(before);ssBusy=false;}SSA.plan=null;ssaReply('Nothing committed: '+e.message);}finally{SSA.busy=false;}
+ }catch(e){if(ssBusy){ssRestore(before);ssBusy=false;}SSA.plan=null;ssaReply('Nothing committed: '+e.message);}finally{SSA.busy=false;ssBusy=false;}
 }
 async function ssaSend(online=false){
  const input=$('#ssaInput');if(!input||SSA.busy)return;const q=input.value.trim();if(!q)return;input.value='';SSA.plan=null;SSA.last=q;ssaMessage('user',q);SSA.busy=true;const epoch=SSA.epoch;
