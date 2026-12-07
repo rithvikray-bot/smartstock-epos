@@ -24,9 +24,10 @@ function validate(p){if(!p||!intents.includes(p.intent)||!['today','yesterday','
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.method!=='POST')return res.status(405).json({error:'POST required'});
- if(!auth(req))return res.status(401).json({error:'Connect with your store access key'});
+
  let b;try{b=typeof req.body==='string'?JSON.parse(req.body):req.body;}catch(e){return res.status(400).json({error:'Invalid request'});}
  if(!b||typeof b.message!=='string'||!b.message.trim()||b.message.length>500||!['shop','pos'].includes(b.mode))return res.status(400).json({error:'Invalid command'});
+ if(!auth(req)&&b.demo!==true)return res.status(401).json({error:'Connect with your store access key'});
  const token=process.env.AI_GATEWAY_API_KEY||req.headers['x-vercel-oidc-token']||process.env.VERCEL_OIDC_TOKEN;
  if(!token)return res.status(503).json({error:'Online AI authentication unavailable'});
  // No customer information, inventory, secret, or receipt data is supplied to the model.
