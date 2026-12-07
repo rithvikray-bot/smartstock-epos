@@ -4367,7 +4367,7 @@ function ssaLocalPlan(raw,mode){
   const items=ssaParseItems(body);return {intent,items,period};
  }
  if(/(?:^|\b)(?:out of stock|stockouts?|zero stock|low stock|running low|below reorder)(?:\b|$)/.test(n))return {intent:/out of stock|stockout|zero stock/.test(n)?'out':'low',items:[],period};
- if(/\b(?:what should i (?:order|reorder|buy)|what to order|reorder recommendations|replenishment|recommended orders|what needs ordering)\b/.test(n))return {intent:'reorder_list',items:[],period};
+ if(/\b(?:what should i (?:order|reorder|buy|stock)|what to order|reorder recommendations|replenishment|recommended orders|what needs ordering|what do i need to order|what products should i order|suggest an order)\b/.test(n))return {intent:'reorder_list',items:[],period};
  if(/\b(?:top sell|best sell|fastest sell|fast moving|most sold)/.test(n))return {intent:'top',items:[],period};
  if(/\b(?:sales|revenue|turnover|profit|transactions|sold today|sold yesterday|sold this week|total sold)\b/.test(n)){
   const p=q.match(/(?:how many|how much)\s+(.+?)\s+(?:did we sell|were sold|sold|have we sold)/i);
@@ -4399,10 +4399,10 @@ function ssaCancel(){SSA.plan=null;ssaRender();}
 function ssaOpen(mode='shop'){
  if(!ssReady)return toast('Device storage is not ready.','err');SSA.mode=mode;SSA.store=mode==='pos'?eStore():S.store==='ALL'?STORES[0].id:S.store;SSA.plan=null;SSA.epoch++;
  if(!SSA.messages.length)SSA.messages.push({role:'assistant',text:SSA_HELP});
- modal({wide:true,title:'SmartStock AI assistant',sub:'Chat or speak · grounded in your device’s current shop records',body:
+ modal({wide:true,title:'SmartStock Retail Copilot',sub:'Chat or speak · local intelligence · no paid AI API',body:
  '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="ssaStore" onchange="ssaChangeStore(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===SSA.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="ssa-switch"><input type="checkbox" id="ssaVoice" '+(SSA.voice?'checked':'')+' onchange="SSA.voice=this.checked"> Read responses aloud</label></div>'+
  '<div id="ssaLog" class="ssa-log" aria-live="polite"></div><div id="ssaPlan"></div><div class="ssa-chips"><button class="btn sm" onclick="ssaQuick(\'What is low stock?\')">Low stock</button><button class="btn sm" onclick="ssaQuick(\'What should I reorder?\')">Reorder</button><button class="btn sm" onclick="ssaQuick(\'Sales today\')">Sales today</button><button class="btn sm" onclick="ssaQuick(\'Open purchase orders\')">Incoming orders</button></div>'+
- '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaSend(true)">Interpret with online AI</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Online AI sends only your command text to Vercel AI Gateway; shop records stay on the device. Online AI requires a connected workspace and available credits. Do not include personal data or credentials.</p>',
+ '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaQuick(\'What should I reorder?\')">Plan stock order</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Retail assistant uses local command matching and recorded shop data. No paid AI API is required. Browser voice recognition may use your device provider.</p>',
  foot:'<button class="btn" data-act="close-modal">Close</button>'});ssaRender();
 }
 function ssaChangeStore(store){SSA.store=store;SSA.plan=null;SSA.epoch++;ssaMessage('assistant','Store changed to '+(storeOf(store)?.name||store)+'.');}
@@ -4496,6 +4496,7 @@ async function ssaConfirm(){
  }catch(e){if(ssBusy){ssRestore(before);ssBusy=false;}SSA.plan=null;ssaReply('Nothing committed: '+e.message);}finally{SSA.busy=false;ssBusy=false;}
 }
 async function ssaSend(online=false){
+ online=false; // Local-first: never call a metered language model from the assistant.
  const input=$('#ssaInput');if(!input||SSA.busy)return;const q=input.value.trim();if(!q)return;input.value='';SSA.plan=null;SSA.last=q;ssaMessage('user',q);SSA.busy=true;const epoch=SSA.epoch;
  try{
   let p;
