@@ -565,7 +565,7 @@ tbody tr:hover{background:var(--sunk)}
 .ss-copilot-banner{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:linear-gradient(115deg,#176cc8,#46a9f6);color:white;padding:22px;border-radius:18px;margin:0 0 18px}.ss-copilot-banner h3{font-size:21px;margin:0 0 5px}.ss-copilot-banner p{margin:0;color:#e8f5ff}.ss-copilot-banner .btn{color:#145caa;background:white;border:0}
 .ssa-log{min-height:240px!important;max-height:48vh!important}.ssa-msg{padding:14px!important;font-size:14px!important}.ssa-bot{border-radius:4px 16px 16px 16px!important}.ssa-user{border-radius:16px 4px 16px 16px!important}
 @media(max-width:760px){:root[data-theme="light"] .sidebar{margin:0;height:100%;border-radius:0}:root[data-theme="light"] .topbar{margin:0;border-radius:0}.content{padding:12px}.ss-copilot-banner{padding:16px}.ssa-log{min-height:160px!important}}
-</style></head>
+@media(max-width:760px){.sb-nav{flex:1 1 0;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}.ss-advanced summary{display:list-item;position:relative;z-index:1}.ss-advanced .navitem{min-height:48px}.sidebar{overflow:hidden}}</style></head>
 <body>
 
 <section id="ssWelcome" class="view on"><div class="ss-entry"><div class="ss-entry-brand"><img src="/icon-192.png" alt="" width="44" height="44"><strong>SmartStock AI</strong><span>Retail intelligence</span></div><div class="ss-entry-grid"><div><div class="ss-eyebrow">BUILT FOR INDEPENDENT RETAIL</div><h1>Know what to stock.<br>Know what to order.</h1><p class="ss-intro">Manage your shop, predict demand and make your next purchase with confidence — all in one place.</p><div class="ss-entry-options"><a class="ss-entry-choice" href="?mode=demo"><span class="ss-choice-icon">✦</span><div><strong>Try demo store</strong><p>Explore sample products, sales, billing and predictions safely.</p></div><span>→</span></a><a class="ss-entry-choice ss-choice-real" href="?mode=real"><span class="ss-choice-icon">▦</span><div><strong>Open my real store</strong><p>Start with your own inventory or connect your existing workspace.</p></div><span>→</span></a></div><small>Demo and real store records are stored separately on this device.</small></div><div class="ss-entry-preview" aria-label="Illustrative dashboard preview"><div class="ss-eyebrow">YOUR SHOP AT A GLANCE</div><h2>Stock intelligence</h2><div class="ss-preview-row"><div><small>Next order</small><strong>48 units</strong></div><div><small>Coverage</small><strong>3 days</strong></div></div><div class="ss-preview-chart"><span style="height:38%"></span><span style="height:46%"></span><span style="height:43%"></span><span style="height:58%"></span><span style="height:72%"></span><span style="height:91%"></span><span style="height:76%"></span></div><div class="ss-preview-note">✦ Sales-based predictions · review before ordering</div><small>Illustrative sample, not actual store data</small></div></div></div></section>
@@ -1287,6 +1287,7 @@ const NAV = [
   ]}
 ];
 
+let ssAdvancedOpen=false;
 function renderNav(){
   const k=kpis();
   const counts={replenishment:k.recs,waste:k.expiry,...aiCounts()};
@@ -1300,7 +1301,7 @@ function renderNav(){
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${i.icon}"/></svg>
       <span>${labels[i.id]||i.label}</span>${counts[i.id]?`<span class="cnt">${counts[i.id]}</span>`:''}
     </button>`).join('')}`;
-  $('#sbNav').innerHTML=groups.map(make).join('')+'<details class="ss-advanced" '+(advanced.some(i=>i.id===S.page)?'open':'')+'><summary>More tools & insights</summary>'+make({group:'',items:advanced})+'</details>';
+  $('#sbNav').innerHTML=groups.map(make).join('')+'<details class="ss-advanced" '+(ssAdvancedOpen||advanced.some(i=>i.id===S.page)?'open':'')+'><summary style="min-height:44px;cursor:pointer;padding:12px;color:var(--sb-ink);touch-action:manipulation" onclick="ssAdvancedOpen=!this.parentElement.open">More tools &amp; insights</summary>'+make({group:'',items:advanced})+'</details>';
 }
 
 function go(page,opts={}){
@@ -4408,10 +4409,10 @@ function ssaCancel(){SSA.plan=null;ssaRender();}
 function ssaOpen(mode='shop'){
  if(!ssReady)return toast('Device storage is not ready.','err');SSA.mode=mode;SSA.store=mode==='pos'?eStore():S.store==='ALL'?STORES[0].id:S.store;SSA.plan=null;SSA.epoch++;
  if(!SSA.messages.length)SSA.messages.push({role:'assistant',text:(ssDemo?'Welcome to your demo store! ':'Welcome to your store! ')+'I can check your inventory, review sales and recommend orders using the selected store records. '+SSA_HELP});
- modal({wide:true,title:'SmartStock Retail Copilot',sub:'Chat or speak · local intelligence · no paid AI API',body:
+ modal({wide:true,title:'SmartStock Retail Copilot',sub:'Chat or speak · natural-language retail questions · verified store records',body:
  '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="ssaStore" onchange="ssaChangeStore(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===SSA.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="ssa-switch"><input type="checkbox" id="ssaVoice" '+(SSA.voice?'checked':'')+' onchange="SSA.voice=this.checked"> Read responses aloud</label></div>'+
  '<div id="ssaLog" class="ssa-log" aria-live="polite"></div><div id="ssaPlan"></div><div class="ssa-chips"><button class="btn sm" onclick="ssaQuick(\'What is low stock?\')">Low stock</button><button class="btn sm" onclick="ssaQuick(\'What should I reorder?\')">Reorder</button><button class="btn sm" onclick="ssaQuick(\'Sales today\')">Sales today</button><button class="btn sm" onclick="ssaQuick(\'Open purchase orders\')">Incoming orders</button></div>'+
- '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaQuick(\'What should I reorder?\')">Plan stock order</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Retail assistant uses local command matching and recorded shop data. No paid AI API is required. Browser voice recognition may use your device provider.</p>',
+ '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaQuick(\'What should I reorder?\')">Plan stock order</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Demo uses online AI to interpret your wording when available, with local fallback. Only your question is sent; answers use store records. Browser voice recognition may use your device provider.</p>',
  foot:'<button class="btn" data-act="close-modal">Close</button>'});ssaRender();
 }
 function ssaChangeStore(store){SSA.store=store;SSA.plan=null;SSA.epoch++;ssaMessage('assistant','Store changed to '+(storeOf(store)?.name||store)+'.');}
@@ -4505,14 +4506,14 @@ async function ssaConfirm(){
  }catch(e){if(ssBusy){ssRestore(before);ssBusy=false;}SSA.plan=null;ssaReply('Nothing committed: '+e.message);}finally{SSA.busy=false;ssBusy=false;}
 }
 async function ssaSend(online=false){
- online=false; // Local-first: never call a metered language model from the assistant.
+ online=Boolean(online || ssDemo);
  const input=$('#ssaInput');if(!input||SSA.busy)return;const q=input.value.trim();if(!q)return;input.value='';SSA.plan=null;SSA.last=q;ssaMessage('user',q);SSA.busy=true;const epoch=SSA.epoch;
  try{
   let p;
   if(online){
-   if(!navigator.onLine||!ssCloudKey){ssaReply('Online AI needs internet and your shared workspace access key. Using local commands instead.');p=ssaLocalPlan(q,SSA.mode);}
+   if(!navigator.onLine||(!ssDemo&&!ssCloudKey)){ssaReply('Online AI needs internet and your shared workspace access key. Using local commands instead.');p=ssaLocalPlan(q,SSA.mode);}
    else {
-    try{const c=new AbortController(),timeout=setTimeout(()=>c.abort(),20000);let r;try{r=await fetch('/api/assistant',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','Authorization':'Bearer '+ssCloudKey},body:JSON.stringify({message:q,mode:SSA.mode}),signal:c.signal});}finally{clearTimeout(timeout);}
+    try{const c=new AbortController(),timeout=setTimeout(()=>c.abort(),20000);let r;try{r=await fetch('/api/assistant',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','Authorization':'Bearer '+ssCloudKey},body:JSON.stringify({message:q,mode:SSA.mode,demo:ssDemo}),signal:c.signal});}finally{clearTimeout(timeout);}
      const j=await r.json();if(!r.ok)throw Error(j.error||'AI unavailable');p=ssaValidatePlan(j.plan);
     }catch(e){if(epoch!==SSA.epoch)return;ssaReply('Online AI unavailable: '+e.message+'. Using local command matching.');p=ssaLocalPlan(q,SSA.mode);}
    }
