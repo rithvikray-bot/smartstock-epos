@@ -1099,8 +1099,8 @@ function forecast(store,sku,horizon){
   const info=ssHistoryInfo(store,sku),hist=info.completed,anchor=info.anchor;
   if(hist.length<14) return {ok:false,reason:'Not enough sales history to forecast.',daily:[],total:0};
   const last14 = hist.slice(-14), last7 = hist.slice(-7), prev7 = hist.slice(-14,-7);
-  const baseline = avg(last14);
-  const trend = clamp(avg(prev7)>0 ? avg(last7)/avg(prev7) : 1, 0.85, 1.15);
+  const baseline = rbDemand(hist).units;
+  const trend = 1;
   const window = hist.slice(-56);
   const endOffset=info.real?1:0;
   const byDow = [[],[],[],[],[],[],[]];
@@ -1146,7 +1146,7 @@ function computeOrder({dailyDemand, stock, onOrder=0, reserved=0, lead, safetyDa
   const coverDemand = dailyDemand * reviewPeriod;
   const target = Math.ceil(leadDemand + safety + coverDemand);
   const gap = target - inventoryPosition;
-  const trigger = stock<=0 || inventoryPosition < reorderPoint;
+  const trigger = dailyDemand>0 && (stock<=0 || inventoryPosition < reorderPoint);
   let qty=0, reason='Inventory position covers the lead time, safety stock and review period';
   if(trigger && gap>0){
     qty = Math.ceil(gap/pack)*pack;
@@ -3669,7 +3669,7 @@ function pageReorders(){
   return pageHead('AI Reorder Recommendations','Demand-forecast orders for next-day delivery. Order cut-off: 22:00 tonight.',
     `${ign?`<button class="btn" data-ai="restore">Restore ignored (${ign})</button>`:''}<button class="btn primary" data-ai="approve-all" ${P.length?'':'disabled'}>Approve all (${P.length})</button>`)+
   aiChips([['Recommended orders',P.length],['Order value',money(val)],['Urgent (< 1 day cover)',urgent,'--rose'],['Approved today',R.length-P.length,'--emerald']])+
-  `<div class="panel">${R.length?T(['Product','Stock','Sales / day','Predicted / day','Stock cover','Est. stockout','Recommended order','Supplier','AI confidence','Actions'],
+  `<div class="panel">${R.length?T(['Product','Stock','Sales / day','Predicted / day','Stock cover','Est. stockout','Recommended order','Supplier','Historical fit','Actions'],
    R.map(r=>{const q=recQty(r), id=r.it.id, hot=r.st.surge>=.15;
     return [`<div class="prod-name">${esc(r.it.name)}</div><div class="tiny muted">${cityOf(r.it.store)} · ${r.it.sku}</div><div class="why"><b>Why:</b> ${esc(r.why)}</div>`,
      `<b class="mono">${r.it.stock}</b>`,`<span class="mono">${r.base}</span>`,`<span class="mono">${r.pred}</span>${hot?` <span class="trend up">▲${Math.round(r.st.surge*100)}%</span>`:''}`,
@@ -3679,7 +3679,7 @@ function pageReorders(){
      esc(r.sp.name),r.manual?'Not enough history':r.real?(r.historyDays>=60?'60+ days':'Limited history'):`<div class="conf"><i style="width:${r.conf}%"></i></div><b class="tiny">${r.conf}% (heuristic)</b>`,
      r.approved?`<span class="badge b-healthy">Approved</span><div class="tiny muted mono" style="margin-top:4px">${r.approved.po}</div>`:
      `<div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm primary" data-ai="approve" data-id="${id}">Approve Order</button><button class="btn sm" data-ai="explain" data-id="${id}">Why?</button><button class="btn sm" data-ai="edit" data-id="${id}">Edit Quantity</button><button class="btn sm ghost" data-ai="ignore" data-id="${id}">Ignore</button></div>`];}),'reorder'):empty('No reorders needed — every line has enough cover.')}</div>`+
-  demoNote('Recommendations use a weighted 7/14/30-day demand forecast, supplier lead time and a category-specific cover target. Confidence reflects demand volatility. Simulated output.');
+  demoNote('Recommendations use adaptive historical demand forecasting, supplier lead time and a category-specific cover target. Historical fit is 100% minus recent backtest WAPE, floored at zero; not a probability or guarantee.');
 }
 function editQtyModal(id){
   const r=aiRecs().find(x=>x.it.id===id); if(!r) return;
@@ -4341,7 +4341,7 @@ function explainModal(id){
     ${row('Stock cover',dayTxt(r.cover),`${it.stock} ÷ ${r.pd.toFixed(1)} per day · supplier lead time ${r.sp.lead} day${r.sp.lead>1?'s':''}`)}
     ${row('Estimated stockout',it.stock<=0?'Now':fmtWhen(r.out,r.real),r.cover<r.sp.lead?'Runs out before a new order could arrive':'Stock lasts past the lead time')}
     ${row('Recommended quantity',q+' units',r.q?`target ${r.tgt} days × ${r.pd.toFixed(1)} = ${Math.ceil(r.pd*r.tgt)}, minus stock ${it.stock}${onO?` and ${onO} on order`:''} = ${gap}; rounded to packs of ${r.p.pack}, supplier minimum ${r.sp.moq}`:'Stock already covers the target period')}
-    ${row('Confidence',r.conf+'%','Lower when daily sales are erratic or recently spiking')}
+    ${row('Historical fit',r.conf?r.conf+'%':'Not available','Recent backtest fit, not a probability')}
    </tbody></table></div><p class="tiny muted" style="margin:12px 0 0">Simple weighted-average forecast, shown in full so you can check it. You approve every order; nothing is sent to a real supplier.</p>`,
    foot:`<button class="btn" data-act="close-modal">Close</button>${r.q&&!ok?`<button class="btn primary" data-ai="approve" data-id="${id}">Create purchase order · ${q} units</button>`:''}`});
 }
