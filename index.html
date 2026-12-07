@@ -1165,11 +1165,11 @@ function recommend(it,mult=1){
   const hist = ssForecastHistory(it.store, it.sku);
   if(hist.length<14) return ssManualOrder(it,mult);
   const a7=avg(hist.slice(-7)), a14=avg(hist.slice(-14)), a30=avg(hist.slice(-30));
-  const model=rbDemand(hist); const dailyDemand = model.units*mult;
-  const reviewPeriod = Math.min(coverOf(p), CFG.reviewPeriodCap);
-  const anchor=ssHistoryAnchor(it.store,it.sku); const cutoff=addDays(anchor,sup.lead+reviewPeriod); const onOrder=sum(inboundLines(it.store,it.sku).filter(x=>x.eta>=anchor&&x.eta<=cutoff).map(x=>x.qty));
+  const model=rbDemand(hist); const plan=ssDeliveryPlan(it); const anchorDate=ssHistoryAnchor(it.store,it.sku); const horizon=plan.lead+(plan.cfg.length?plan.days:Math.min(coverOf(p),CFG.reviewPeriodCap)); const factors=Array.from({length:Math.max(1,Math.ceil(horizon))},(_,i)=>rbContextDay(it,ssUKDay(+addDays(anchorDate,i)))); const dailyDemand = model.units*mult*avg(factors);
+  const reviewPeriod = plan.cfg.length?plan.days:Math.min(coverOf(p), CFG.reviewPeriodCap);
+  const anchor=ssHistoryAnchor(it.store,it.sku); const cutoff=addDays(anchor,plan.lead+reviewPeriod); const onOrder=sum(inboundLines(it.store,it.sku).filter(x=>x.eta>=anchor&&x.eta<=cutoff).map(x=>x.qty));
 
-  let out = computeOrder({dailyDemand, stock:it.stock, onOrder, lead:sup.lead,
+  let out = computeOrder({dailyDemand, stock:it.stock, onOrder, lead:plan.lead,
     safetyDays:CFG.safetyDays, reviewPeriod, pack:it.pack||p.pack, moq:sup.moq});
 
   // waste-risk connection: an accepted action on this line caps or clears the order
@@ -1189,7 +1189,7 @@ function recommend(it,mult=1){
     if(gap>0){ const pack=it.pack||p.pack;qty=Math.ceil(gap/pack)*pack; if(qty<sup.moq) qty=Math.ceil(sup.moq/pack)*pack; }
     out = {...out, qty, gap, status: qty>0?out.status:'No action'};
   }
-  return {...out, model:model.name,wape:model.wape,manual:false,historyDays:hist.length,wasteNote, a7, a14, a30, forecastTotal: dailyDemand*(sup.lead+reviewPeriod)};
+  return {...out, model:model.name,wape:model.wape,manual:false,historyDays:hist.length,wasteNote, a7, a14, a30, forecastTotal: dailyDemand*(plan.lead+reviewPeriod)};
 }
 
 function allRecommendations(){
@@ -1803,12 +1803,43 @@ function ssAdaptive(h,days){
  return {name:names[best],daily:Array.from({length:days},(_,i)=>ssAdaptivePredict(h,best,i)),wape:count&&actual>0?100*error/actual:null,count};
 }
 
+function rbContextFactor(cat,weather,event){
+ let f=1;
+ if(cat==='Drinks'&&weather&&weather.max>=24)f*=1.15;
+ if(weather&&weather.rain>=10&&['Drinks','Snacks','Confectionery'].includes(cat))f*=.95;
+ if(event&&['Drinks','Snacks','Confectionery'].includes(cat))f*=1.15;
+ return Math.max(.75,Math.min(1.4,f));
+}
+function rbContextDay(it,day){
+ const c=DB.demandContext?.[it.store]||{},w=c.weather?.[day];
+ const fresh=c.fetched&&Date.now()-c.fetched<86400000;
+ return rbContextFactor(it.cat,fresh?w:null,(c.events||[]).includes(day));
+}
+async function rbRefreshWeather(){
+ const store=$('#rbStore')?.value,postcode=$('#rbPostcode')?.value.trim();if(!store||!postcode)return toast('Enter a UK postcode.','err');
+ try{
+ const geo=await fetch('https://api.postcodes.io/postcodes/'+encodeURIComponent(postcode));if(!geo.ok)throw Error('Postcode not found');
+ const g=(await geo.json()).result;if(!g||!Number.isFinite(g.latitude)||!Number.isFinite(g.longitude))throw Error('Invalid postcode');
+ const res=await fetch('https://api.open-meteo.com/v1/forecast?latitude='+g.latitude+'&longitude='+g.longitude+'&daily=temperature_2m_max,precipitation_sum&timezone=Europe%2FLondon&forecast_days=14');if(!res.ok)throw Error('Weather unavailable');
+ const d=(await res.json()).daily;if(!Array.isArray(d?.time))throw Error('Invalid weather response');
+ DB.demandContext=DB.demandContext||{};const c=DB.demandContext[store]||{};c.postcode=postcode;c.fetched=Date.now();c.weather=Object.fromEntries(d.time.map((day,i)=>[day,{max:d.temperature_2m_max[i],rain:d.precipitation_sum[i]}]));DB.demandContext[store]=c;ssSave();render();toast('Weather updated for '+postcode);
+ }catch(e){toast('Weather not updated: '+e.message,'err');}
+}
+function rbSaveEvents(){
+ const store=$('#rbStore')?.value;if(!store)return;
+ const events=($('#rbEvents')?.value||'').split(/[ ,;]+/).filter(Boolean);if(events.some(x=>!ssValidDate(x)))return toast('Use dates in YYYY-MM-DD format.','err');
+ DB.demandContext=DB.demandContext||{};DB.demandContext[store]={...DB.demandContext[store],events:[...new Set(events)]};ssSave();render();toast('Local sporting event dates saved.');
+}
+function rbContextPanel(){
+ const store=S.rbContextStore||STORES[0].id,c=DB.demandContext?.[store]||{};
+ return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Local demand intelligence</h3></div><div class="panel-body"><p class="muted">Connect local weather and add match dates that affect your shop. Demand adjustments are initial estimates, not learned effects.</p><div class="row" style="flex-wrap:wrap;gap:10px"><label class="field"><span>Store</span><select id="rbStore" onchange="S.rbContextStore=this.value;render()">'+STORES.map(x=>'<option value="'+x.id+'" '+(x.id===store?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label><label class="field"><span>UK postcode</span><input id="rbPostcode" value="'+esc(c.postcode||'')+'" placeholder="G2 1AA"></label><button class="btn" onclick="rbRefreshWeather()">Refresh weather</button></div><p class="tiny muted">'+(c.fetched?'Weather fetched '+esc(new Date(c.fetched).toLocaleString('en-GB'))+' · expires after 24 hours':'Weather not connected')+' · Open-Meteo / postcodes.io</p><label class="field"><span>Local match or event dates (YYYY-MM-DD, comma separated)</span><input id="rbEvents" value="'+esc((c.events||[]).join(', '))+'"></label><button class="btn primary" onclick="rbSaveEvents()">Save event dates</button><p class="tiny muted">Events are entered by you; no live fixture feed is connected. Weather and event factors apply to matching forecast dates only.</p></div></div>';
+}
 function ssNextCoverage(it,days,mult,deliveryLead){
  const rec=recommend(it,mult); if(rec.manual)return null;
  const lead=Math.max(0,deliveryLead??rec.lead), d=rec.dailyDemand, pack=Math.max(1,rec.pack), moq=rec.moq||0;
  const anchor=ssHistoryAnchor(it.store,it.sku), arrival=addDays(anchor,lead), end=addDays(arrival,days);
  const inbound=inboundLines(it.store,it.sku).filter(x=>Number.isFinite(+x.eta)&&+x.eta>=+anchor&&+x.eta<=+arrival).sort((a,b)=>a.eta-b.eta);
- const model=ssAdaptive(ssForecastHistory(it.store,it.sku),Math.ceil(lead)+days+Math.ceil(Math.max(0,CFG.safetyDays))+1);const demand=(from,to)=>{let v=0;for(let i=Math.floor(from);i<to;i++)v+=(Math.min(to,i+1)-Math.max(from,i))*model.daily[i]*mult;return v;};
+ const model=ssAdaptive(ssForecastHistory(it.store,it.sku),Math.ceil(lead)+days+Math.ceil(Math.max(0,CFG.safetyDays))+1);const demand=(from,to)=>{let v=0;for(let i=Math.floor(from);i<to;i++)v+=(Math.min(to,i+1)-Math.max(from,i))*model.daily[i]*mult*rbContextDay(it,ssUKDay(+addDays(anchor,i)));return v;};
  let balance=it.stock,short=0,last=0;
  for(const x of inbound){const t=Math.max(last,Math.min(lead,(x.eta-anchor)/86400000));const need=demand(last,t);short+=Math.max(0,need-balance);balance=Math.max(0,balance-need)+x.qty;last=t;}
  const wait=demand(last,lead);short+=Math.max(0,wait-balance);balance=Math.max(0,balance-wait);
@@ -1826,12 +1857,12 @@ function ssDeliveryPlan(it){
 }
 function ssSetSchedule(){
  const it=DB.inventory.find(i=>i.id===S.rpId);if(!it||!ssReady||ssBusy)return;
- const plan=ssDeliveryPlan(it);DB.deliverySchedules=DB.deliverySchedules||{};DB.deliverySchedules[plan.key]=Array.from(document.querySelectorAll('[data-ss-delivery]:checked')).map(x=>Number(x.value));render();
+ const plan=ssDeliveryPlan(it);DB.deliverySchedules=DB.deliverySchedules||{};DB.deliverySchedules[plan.key]=Array.from(document.querySelectorAll('[data-ss-delivery]:checked')).map(x=>Number(x.value));ssSave();render();
 }
 function ssCoveragePanel(it){
  const plan=ssDeliveryPlan(it),days=plan.days,M=ssNextCoverage(it,days,1,plan.lead);
  const labels=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
- return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Next predicted order</h3><div class="sub">'+esc(it.name)+' · '+esc(supplier(it.sup).name)+'</div></div></div><div class="panel-body"><b>Which days do you receive deliveries?</b><div class="row" style="gap:10px;flex-wrap:wrap;margin:12px 0">'+[1,2,3,4,5,6,0].map(i=>'<label style="display:flex;gap:5px;align-items:center"><input style="width:auto;min-height:0" type="checkbox" data-ss-delivery value="'+i+'" '+(plan.cfg.includes(i)?'checked':'')+' onchange="ssSetSchedule()">'+labels[i]+'</label>').join('')+'</div><p class="tiny muted">Saved per store and supplier. Next available delivery respects supplier lead time.</p>'+(plan.cfg.length?'':'<label class="field"><span>Days of sales after delivery (1–90)</span><input id="ssCoverageDays" type="number" min="1" max="90" step="1" value="'+days+'"></label>')+(M?'<div class="row" style="gap:16px;flex-wrap:wrap;margin:15px 0">'+rpStat('Next delivery',fmtDate(M.arrival),'Coverage until '+fmtDate(M.end))+rpStat('Expected sales',Math.ceil(M.predicted)+' units',days+' days')+rpStat('Stock at delivery',r1(M.balance)+' units','Estimated')+rpStat('Order recommendation',M.qty+' units',money(M.qty*it.cost))+'</div>'+(M.short>0?'<div class="notice">Possible shortage before delivery: '+Math.ceil(M.short)+' units. Consider an earlier top-up.</div>':'')+(M.draft>0?'<p class="tiny muted">Existing draft orders: '+M.draft+' units. Review before ordering.</p>':'')+'<p class="tiny muted">Based on historical sales and weekday patterns. Live weather and sports effects are not included yet. Review expiry before ordering.</p><button id="ssCoveragePO" class="btn primary" '+(M.qty>0?'':'disabled')+'>Review predicted order</button>':'<p>Import at least 14 consecutive completed trading days to start forecasting.</p>')+'</div></div>';
+ return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Next predicted order</h3><div class="sub">'+esc(it.name)+' · '+esc(supplier(it.sup).name)+'</div></div></div><div class="panel-body"><b>Which days do you receive deliveries?</b><div class="row" style="gap:10px;flex-wrap:wrap;margin:12px 0">'+[1,2,3,4,5,6,0].map(i=>'<label style="display:flex;gap:5px;align-items:center"><input style="width:auto;min-height:0" type="checkbox" data-ss-delivery value="'+i+'" '+(plan.cfg.includes(i)?'checked':'')+' onchange="ssSetSchedule()">'+labels[i]+'</label>').join('')+'</div><p class="tiny muted">Saved per store and supplier. Next available delivery respects supplier lead time.</p>'+(plan.cfg.length?'':'<label class="field"><span>Days of sales after delivery (1–90)</span><input id="ssCoverageDays" type="number" min="1" max="90" step="1" value="'+days+'"></label>')+(M?'<div class="row" style="gap:16px;flex-wrap:wrap;margin:15px 0">'+rpStat('Next delivery',fmtDate(M.arrival),'Coverage until '+fmtDate(M.end))+rpStat('Expected sales',Math.ceil(M.predicted)+' units',days+' days')+rpStat('Stock at delivery',r1(M.balance)+' units','Estimated')+rpStat('Order recommendation',M.qty+' units',money(M.qty*it.cost))+'</div>'+(M.short>0?'<div class="notice">Possible shortage before delivery: '+Math.ceil(M.short)+' units. Consider an earlier top-up.</div>':'')+(M.draft>0?'<p class="tiny muted">Existing draft orders: '+M.draft+' units. Review before ordering.</p>':'')+'<p class="tiny muted">Based on historical sales and weekday patterns. Weather and saved event dates adjust demand when available. Review expiry before ordering.</p><button id="ssCoveragePO" class="btn primary" '+(M.qty>0?'':'disabled')+'>Review predicted order</button>':'<p>Import at least 14 consecutive completed trading days to start forecasting.</p>')+'</div></div>';
 }
 function ssReviewCoverage(){
  const it=DB.inventory.find(i=>i.id===S.rpId);if(!it)return;
@@ -1941,10 +1972,10 @@ function ssBasketExport(){
 function pageReplenishment(){
  const scoped=DB.inventory.filter(i=>S.store==='ALL'||i.store===S.store),groups=ssBasketGroups(),sel=scoped.find(i=>i.id===S.rpId)||scoped[0];if(sel)S.rpId=sel.id;
  const tab=S.ssOrderTab||'supplier';
- return pageHead('Smart replenishment','Know what to order for your next delivery.','<button class="btn" onclick="importModal(\'sales\')">Import sales</button><button class="btn" onclick="ssBasketExport()">Export next orders</button>')+
- '<div class="row" style="gap:8px;margin-bottom:16px;flex-wrap:wrap"><button class="btn '+(tab==='supplier'?'primary':'')+'" onclick="S.ssOrderTab=\'supplier\';render()">Supplier orders</button><button class="btn '+(tab==='product'?'primary':'')+'" onclick="S.ssOrderTab=\'product\';render()">Individual product</button></div>'+
+ return pageHead('Smart orders','Know what to order for your next delivery.','<button class="btn" onclick="importModal(\'sales\')">Import sales</button><button class="btn" onclick="ssBasketExport()">Export next orders</button>')+
+ rbContextPanel()+'<div class="row" style="gap:8px;margin-bottom:16px;flex-wrap:wrap"><button class="btn '+(tab==='supplier'?'primary':'')+'" onclick="S.ssOrderTab=\'supplier\';render()">Supplier orders</button><button class="btn '+(tab==='product'?'primary':'')+'" onclick="S.ssOrderTab=\'product\';render()">Individual product</button></div>'+
  (!sel?'<div class="panel"><div class="panel-body"><h3>Add inventory to begin</h3><button class="btn primary" data-act="import-csv">Import products</button></div></div>':tab==='product'?'<div class="panel" style="margin-bottom:12px"><div class="panel-body"><label class="field"><span>Select product</span><select id="rpSel">'+scoped.map(i=>'<option value="'+esc(i.id)+'" '+(i.id===sel.id?'selected':'')+'>'+esc(i.name)+' — '+esc(storeOf(i.store).city)+'</option>').join('')+'</select></label></div></div>'+ssCoveragePanel(sel):
- '<div class="kpis" style="margin-bottom:16px">'+kpiCard('Products to order',num(sum(groups.map(g=>g.lines.length))),'','')+kpiCard('Expected order cost',money(sum(groups.map(g=>g.total))),'','')+kpiCard('Supplier orders',num(groups.filter(g=>g.lines.length).length),'','')+'</div>'+groups.map(ssBasketCard).join('')+'<p class="tiny muted">Forecasts use recorded sales and delivery schedules. Weather and sporting-event effects are not yet modelled. No order is sent without your action.</p>');
+ '<div class="kpis" style="margin-bottom:16px">'+kpiCard('Products to order',num(sum(groups.map(g=>g.lines.length))),'','')+kpiCard('Expected order cost',money(sum(groups.map(g=>g.total))),'','')+kpiCard('Supplier orders',num(groups.filter(g=>g.lines.length).length),'','')+'</div>'+groups.map(ssBasketCard).join('')+'<p class="tiny muted">Forecasts use recorded sales and delivery schedules. Weather and manually saved sporting-event dates are included when available. No order is sent without your action.</p>');
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-ss-basket],[data-ss-config]');if(!b)return;if(b.hasAttribute('data-ss-basket'))ssOpenBasket(Number(b.dataset.ssBasket));else{const g=ssBasketGroups()[Number(b.dataset.ssConfig)];if(g){S.rpId=g.rows[0].it.id;S.ssOrderTab='product';render();}}});
  
