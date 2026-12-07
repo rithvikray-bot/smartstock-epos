@@ -1784,25 +1784,27 @@ function ssManualExplain(it,rec){modal({title:'Manual reorder calculation',sub:e
 /* Custom next-delivery coverage planner: independent of automatic reorder trigger. */
 /* Free adaptive demand model. Relative weekday offsets preserve chronological alignment. */
 function ssAdaptivePredict(h,kind,n){
- const a=k=>{const x=h.slice(-k);return x.reduce((s,v)=>s+v,0)/x.length;};
- const mean=.5*a(7)+.3*a(14)+.2*a(30);
+ if(!h.length)return 0;
+ const avgN=k=>{const x=h.slice(-k);return x.reduce((s,v)=>s+v,0)/x.length;};
+ const mean=.5*avgN(7)+.3*avgN(14)+.2*avgN(30);
  if(kind==='weighted')return mean;
- if(kind==='seasonal'){const x=[];for(let i=h.length-7+(n%7);i>=0;i-=7)x.push(h[i]);return x.length?.8*x.reduce((s,v)=>s+v,0)/x.length+.2*mean:mean;}
- const old=h.slice(-14,-7).reduce((s,v)=>s+v,0)/7;
- return mean*Math.max(.75,Math.min(1.25,old>0?a(7)/old:1));
+ if(kind==='seasonal'){const x=[];for(let i=h.length-7+n%7;i>=0;i-=7)x.push(h[i]);return x.length?x.reduce((s,v)=>s+v,0)/x.length:mean;}
+ if(kind==='smooth'){let level=h[0];for(const v of h.slice(1))level=.25*v+.75*level;return level;}
+ if(kind==='intermittent'){let p=h[0]>0?1:0,z=h.find(v=>v>0)||0;for(const v of h){p=.1*(v>0?1:0)+.9*p;if(v>0)z=.2*v+.8*z;}return p*z;}
+ const old=h.slice(-14,-7);const prior=old.length?old.reduce((s,v)=>s+v,0)/old.length:mean;
+ return mean*Math.max(.75,Math.min(1.25,prior>0?avgN(7)/prior:1));
 }
+const raieCache=new Map();
 function ssAdaptive(h,days){
- const kinds=['weighted','seasonal','trend'], names={weighted:'Weighted moving average',seasonal:'Weekly seasonal model',trend:'Trend-adjusted average'};
- const split=Math.max(14,h.length-14), scores={};let best='weighted',lowest=Infinity;
- // Select on earlier rolling origins, evaluate on a separate final window.
- const selectEnd=h.length>=42?split:14;
- for(const k of kinds){let err=0;for(let i=14;i<selectEnd;i++)err+=Math.abs(h[i]-ssAdaptivePredict(h.slice(0,i),k,0));scores[k]=err;if(err<lowest){lowest=err;best=k;}}
- if(h.length<42)best='weighted';
- let error=0,actual=0,count=0;
- if(h.length>=28){for(let i=split;i<h.length;i++){error+=Math.abs(h[i]-ssAdaptivePredict(h.slice(0,i),best,0));actual+=h[i];count++;}}
- return {name:names[best],daily:Array.from({length:days},(_,i)=>ssAdaptivePredict(h,best,i)),wape:count&&actual>0?100*error/actual:null,count};
+ h=h.slice(-365);const key=JSON.stringify(h)+'|'+days;if(raieCache.has(key))return raieCache.get(key);
+ const kinds=['weighted','seasonal','trend','smooth','intermittent'],names={weighted:'RAIE · weighted demand',seasonal:'RAIE · weekly seasonality',trend:'RAIE · trend',smooth:'RAIE · exponential smoothing',intermittent:'RAIE · intermittent demand'};
+ const split=h.length-14;let best='weighted',lowest=Infinity;
+ if(h.length>=42){for(const k of kinds){let error=0;for(let i=Math.max(14,split-56);i+7<=split;i+=7){const train=h.slice(0,i);for(let j=0;j<7;j++)error+=Math.abs(h[i+j]-ssAdaptivePredict(train,k,j));}if(error<lowest){lowest=error;best=k;}}}
+ let error=0,baseError=0,actual=0,count=0;
+ if(h.length>=28){for(let i=split;i<h.length;i+=7){const train=h.slice(0,i);for(let j=0;j<7&&i+j<h.length;j++){error+=Math.abs(h[i+j]-ssAdaptivePredict(train,best,j));baseError+=Math.abs(h[i+j]-ssAdaptivePredict(train,'weighted',j));actual+=h[i+j];count++;}}}
+ const result={name:names[best],daily:Array.from({length:days},(_,i)=>Math.max(0,ssAdaptivePredict(h,best,i))),wape:count&&actual>0?100*error/actual:null,baselineWape:count&&actual>0?100*baseError/actual:null,count};
+ if(raieCache.size>=500)raieCache.clear();raieCache.set(key,result);return result;
 }
-
 function rbContextFactor(cat,weather,event){
  let f=1;
  if(cat==='Drinks'&&weather&&weather.max>=24)f*=1.15;
@@ -1841,7 +1843,7 @@ function rbContextPanel(){
  const store=S.rbContextStore||STORES[0].id,c=DB.demandContext?.[store]||{};
  return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Local demand intelligence</h3></div><div class="panel-body"><p class="muted">Connect local weather and add match dates that affect your shop. Demand adjustments are initial estimates, not learned effects.</p><div class="row" style="flex-wrap:wrap;gap:10px"><label class="field"><span>Store</span><select id="rbStore" onchange="S.rbContextStore=this.value;render()">'+STORES.map(x=>'<option value="'+x.id+'" '+(x.id===store?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label><label class="field"><span>UK postcode</span><input id="rbPostcode" value="'+esc(c.postcode||'')+'" placeholder="G2 1AA"></label><button class="btn" onclick="rbRefreshWeather()">Refresh weather</button></div><p class="tiny muted">'+(c.fetched?'Weather fetched '+esc(new Date(c.fetched).toLocaleString('en-GB'))+' · expires after 24 hours':'Weather not connected')+' · Open-Meteo / postcodes.io</p><label class="field"><span>Local match or event dates (YYYY-MM-DD, comma separated)</span><input id="rbEvents" value="'+esc((c.events||[]).join(', '))+'"></label><button class="btn primary" onclick="rbSaveEvents()">Save event dates</button> <button class="btn" onclick="rbLoadFixtures()">Import football fixtures</button><p class="tiny muted">Select relevant fixtures from the optional Premier League feed (requires provider configuration), or enter dates manually. Weather and event factors apply to matching forecast dates only.</p></div></div>';
 }
-let rbMLCache=new Map(),rbMLMessage='Local forecasting active';
+let rbMLCache=new Map(),rbMLMessage='RAIE local adaptive forecasting active';
 function rbMLSignature(h){return JSON.stringify(h);}
 function rbMLModel(it,h,n){const x=rbMLCache.get(it.id);return x&&x.signature===rbMLSignature(h)&&x.daily.length>=n?{name:x.name,daily:x.daily.slice(0,n),wape:null,count:0}:ssAdaptive(h,n);}
 async function rbMLRefresh(){const items=scopedInv().map(it=>({id:it.id,history:ssForecastHistory(it.store,it.sku),horizon:120})).filter(x=>x.history.length>=14).slice(0,100);if(!items.length)return toast('Add at least 14 days of sales history.','err');if(!confirm('Send daily product sales quantities to the configured prediction service? No customer records are included.'))return;try{const r=await fetch('/api/intelligence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'forecast',payload:{series:items},key:typeof ssCloudKey==='string'?ssCloudKey:''})});if(!r.ok)throw Error('Advanced engine not available');const d=await r.json();let count=0;for(const x of d.series||[]){const input=items.find(i=>i.id===x.id);if(input&&Array.isArray(x.daily)&&x.daily.length===120&&x.daily.every(v=>Number.isFinite(v)&&v>=0)){rbMLCache.set(x.id,{...x,signature:rbMLSignature(input.history)});count++;}}rbMLMessage=count+' products refreshed with advanced forecasting';render();toast(rbMLMessage);}catch(e){rbMLMessage='Local forecasting active · advanced service unavailable';render();toast(rbMLMessage,'err');}}
@@ -2015,7 +2017,7 @@ function pageReplenishment(){
  return pageHead('Smart order','Your shopping list for the next delivery. Buy wherever you prefer.','<button class="btn primary" onclick="ssBasketExport()">Download purchase list</button>')+
  rbAutopilot(groups)+rbRescue(groups)+stores.map(store=>'<section class="rb-panel" style="margin-bottom:12px"><h3>'+esc(storeOf(store).name)+' · Delivery days</h3><div class="row" style="flex-wrap:wrap">'+[1,2,3,4,5,6,0].map(d=>'<label style="display:flex;align-items:center;gap:5px"><input type="checkbox" style="width:auto;min-height:0" '+(rbShopSchedule(store).includes(d)?'checked':'')+' onchange="rbShopDay('+JSON.stringify(store).replace(/"/g,'&quot;')+','+d+',this.checked)">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d]+'</label>').join('')+'</div><p class="tiny muted">'+(rbShopSchedule(store).length?'Your chosen delivery days apply to all products.':'Choose delivery days to override existing product delivery settings.')+'</p></section>').join('')+
  '<section class="rb-panel"><h3>What to buy</h3><p><b>'+lines.length+' products · '+money(sum(groups.map(g=>g.total)))+'</b></p>'+(!items.length?'<button class="btn" data-act="import-csv">Add products</button>':!lines.length?'<p>No eligible purchases recommended. Check sales history and existing drafts.</p>':'<div class="tw"><table><thead><tr><th>Product</th><th>Delivery</th><th>Stock</th><th>Expected sales</th><th>Buy units / cases</th><th>Cost</th></tr></thead><tbody>'+lines.map(x=>'<tr><td>'+esc(x.it.name)+(stores.length>1?'<small> · '+esc(storeOf(x.it.store).name)+'</small>':'')+'</td><td>'+fmtDate(x.m.arrival)+'</td><td>'+x.it.stock+'</td><td>'+Math.ceil(x.m.predicted)+'</td><td><b>'+x.qty+' / '+(x.qty/x.m.pack)+'</b></td><td>'+money(x.qty*x.it.cost)+'</td></tr>').join('')+'</tbody></table></div>')+'<p class="tiny muted">Recommendations cover the period until the following delivery. Products without sufficient history or with existing drafts require review. No order is sent automatically.</p></section>'+
- '<details style="margin-top:12px"><summary>What-if budget simulator and missed sales</summary>'+rbProfitPanel(groups)+'</details><details><summary>Optional prediction settings</summary><p>'+esc(rbMLMessage)+'</p><button class="btn" onclick="rbMLRefresh()">Refresh advanced predictions</button>'+rbContextPanel()+'</details>';
+ '<details style="margin-top:12px"><summary>What-if budget simulator and missed sales</summary>'+rbProfitPanel(groups)+'</details><details><summary>RAIE prediction settings</summary><p>'+esc(rbMLMessage)+'</p><button class="btn" onclick="rbMLRefresh()">Refresh advanced predictions</button>'+rbContextPanel()+'</details>';
 }
 
 document.addEventListener('click',e=>{const b=e.target.closest('[data-ss-basket],[data-ss-config]');if(!b)return;if(b.hasAttribute('data-ss-basket'))ssOpenBasket(Number(b.dataset.ssBasket));else{const g=ssBasketGroups()[Number(b.dataset.ssConfig)];if(g){S.rpId=g.rows[0].it.id;S.ssOrderTab='product';render();}}});
