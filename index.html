@@ -981,7 +981,7 @@ function ssHistoryInfo(store,sku){
  return {real:true,values:values.slice(-90),completed,anchor:ssDateLabel(today),dates:dates.slice(-90),source:'Recorded sales + imported daily totals (forecast uses consecutive known days)'};
 }
 const salesOf=(store,sku)=>ssHistoryInfo(store,sku).values;
-function ssForecastHistory(store,sku){return ssHistoryInfo(store,sku).completed;}
+function ssForecastHistory(store,sku){const h=ssHistoryInfo(store,sku);if(!h.real)return h.completed;const dates=h.dates.slice(0,-1).slice(-h.completed.length).map(d=>ssUKDay(+d));const requests=(DB.missedDemand||[]).filter(x=>x.store===store&&x.sku===sku&&Number.isFinite(x.ts)).map(x=>({day:ssUKDay(x.ts),qty:x.qty}));return rbDemandWithMissed(h.completed,dates,requests);}
 function ssHistoryAnchor(store,sku){return ssReal(store,sku)?ssDateLabel(ssUKDay()):TODAY;}
 function ssHistoryDates(store,sku,n){return ssHistoryInfo(store,sku).dates.slice(-n);}
 function ssEnsureCatalogue(){
@@ -1946,9 +1946,30 @@ function ssBasketRows(store,sup){
   return {it,plan,m,draft,blocked,qty:m&&!blocked?m.qty:0};
  });
 }
-function ssBasketGroups(){
+function rbAllocate(candidates,budget){
+ let left=Math.max(0,Math.floor(budget*100)),spent=0;const picks=[];
+ const rows=candidates.map(x=>({...x,chosen:0})).filter(x=>Number.isFinite(x.cost)&&x.cost>0&&x.pack>0&&x.qty>=x.pack);
+ for(;;){let best=null;for(const x of rows){const step=x.chosen?x.pack:Math.ceil(Math.max(x.pack,x.moq||0)/x.pack)*x.pack;const cents=Math.ceil(x.cost*100-1e-7)*step;if(x.chosen+step>x.qty||cents>left)continue;
+ const useful=Math.max(0,Math.min(step,x.need-x.chosen));const score=(useful*Math.max(0,x.margin)*(1+Math.min(1,x.risk||0)))/cents;if(score>0&&(!best||score>best.score))best={x,step,cents,score};}
+ if(!best)break;best.x.chosen+=best.step;left-=best.cents;spent+=best.cents;
+ }for(const x of rows)if(x.chosen)picks.push({id:x.id,qty:x.chosen});return {picks,spent:spent/100,remaining:left/100};
+}
+function rbBudgetValue(){const v=S.rbBudget?.[S.store];return Number.isFinite(v)?v:null;}
+function rbBudgetPlan(groups,budget){return rbAllocate(groups.flatMap(g=>g.lines.map(x=>({id:x.it.id,cost:x.it.cost,margin:x.it.price-x.it.cost,pack:x.m.pack,moq:x.m.moq,qty:x.qty,need:Math.max(0,x.m.predicted-x.m.balance),risk:Math.min(1,x.m.short/Math.max(1,x.m.predicted))}))),budget);}
+function rbSetBudget(){const raw=$('#rbBudget')?.value.trim();const v=Number(raw);if(raw===''||!Number.isFinite(v)||v<0||v>1000000)return toast('Enter a budget from £0 to £1,000,000.','err');S.rbBudget=S.rbBudget||{};S.rbBudget[S.store]=v;render();}
+function rbClearBudget(){if(S.rbBudget)delete S.rbBudget[S.store];render();}
+function rbProfitPanel(groups){
+ const budget=rbBudgetValue(),total=sum(groups.map(g=>g.total)),base=ssBasketGroups(true),full=sum(base.map(g=>g.total)),risk=base.flatMap(g=>g.rows).filter(x=>x.m?.short>0),loss=sum(risk.map(x=>x.m.short*Math.max(0,x.it.price-x.it.cost)));
+ const missed=(DB.missedDemand||[]).filter(x=>(S.store==='ALL'||x.store===S.store)&&x.ts>=Date.now()-30*86400000);
+ return '<section class="rb-panel" style="margin-bottom:16px;border-top:4px solid #f58232"><div class="rb-eyebrow" style="color:#2469b5">BUDDY PROFIT ENGINE</div><h3>Make every pound count</h3><p class="muted">Set your available cash for this order cycle. Buddy prioritises expected sell-through, gross margin and shortage risk in whole supplier cases.</p><div class="row" style="flex-wrap:wrap"><label class="field"><span>Available cash (£)</span><input id="rbBudget" type="number" min="0" max="1000000" step="0.01" placeholder="500" value="'+(budget??'')+'"></label><button class="btn primary" onclick="rbSetBudget()">Plan my budget</button><button class="btn" onclick="rbClearBudget()">Clear budget</button></div><div class="rb-metrics" style="margin-top:12px"><div><span>Full suggested order</span><strong>'+money(full)+'</strong></div><div><span>Selected order</span><strong>'+money(total)+'</strong></div><div><span>Purchases deferred</span><strong>'+money(Math.max(0,full-total))+'</strong></div><div><span>Estimated gross profit at risk before delivery</span><strong>'+money(loss)+'</strong></div></div><p><b>Invisible demand:</b> '+sum(missed.map(x=>x.qty))+' recorded unmet customer requests in the last 30 days. Confirmed requests are included in demand forecasting, not booked as sales.</p><p class="tiny muted">Budget applies to suggested drafts, not a bank balance. Estimates exclude VAT differences, fixed expenses and supplier minimum order values. Priority allocation is a heuristic, not a guaranteed maximum-profit solution.</p></section>';
+}
+function rbDemandWithMissed(values,dates,requests){const counts=new Map();for(const x of requests){if(Number.isFinite(x.qty)&&x.qty>0)counts.set(x.day,(counts.get(x.day)||0)+x.qty);}return values.map((v,i)=>v+(counts.get(dates[i])||0));}
+function ssBasketGroups(ignoreBudget=false){
  const keys=new Map();for(const it of DB.inventory){if(S.store!=='ALL'&&it.store!==S.store)continue;keys.set(it.store+'|'+it.sup,[it.store,it.sup]);}
- return [...keys.values()].map(([store,sup])=>{const rows=ssBasketRows(store,sup),lines=rows.filter(x=>x.qty>0),first=rows[0];return {store,sup,rows,lines,units:sum(lines.map(x=>x.qty)),total:sum(lines.map(x=>x.qty*x.it.cost)),plan:first.plan,arrival:first.m?.arrival};}).sort((a,b)=>b.lines.length-a.lines.length);
+ const groups=[...keys.values()].map(([store,sup])=>{const rows=ssBasketRows(store,sup),lines=rows.filter(x=>x.qty>0),first=rows[0];return {store,sup,rows,lines,units:sum(lines.map(x=>x.qty)),total:sum(lines.map(x=>x.qty*x.it.cost)),plan:first.plan,arrival:first.m?.arrival};}).sort((a,b)=>b.lines.length-a.lines.length);
+ const budget=rbBudgetValue();if(ignoreBudget||budget===null)return groups;
+ const allocation=rbBudgetPlan(groups,budget),picks=new Map(allocation.picks.map(x=>[x.id,x.qty]));
+ return groups.map(g=>{const lines=g.lines.map(x=>({...x,qty:picks.get(x.it.id)||0})).filter(x=>x.qty>0);return {...g,lines,units:sum(lines.map(x=>x.qty)),total:sum(lines.map(x=>x.qty*x.it.cost))};});
 }
 function ssBasketCard(g,index){
  const sp=supplier(g.sup), missing=g.rows.filter(x=>!x.m).length, blocked=g.rows.filter(x=>x.blocked).length,short=g.rows.filter(x=>x.m?.short>0).length;
@@ -1967,8 +1988,9 @@ async function ssSaveBasket(){
  if(!g||JSON.stringify(g.lines.map(x=>[x.it.id,x.qty,x.it.cost,+x.m.arrival]))!==ssBasketReview.signature)return toast('Stock or recommendations changed. Reopen the order.','err');
  const lines=[];for(const x of g.lines){const i=g.lines.indexOf(x),qty=Number(document.querySelector('[data-ss-basket-qty="'+i+'"]')?.value);if(!Number.isSafeInteger(qty)||qty<0||qty>10000000||(qty>0&&(qty%x.m.pack!==0||qty<x.m.moq)))return toast('Use whole case quantities and meet minimum order quantities.','err');if(qty)lines.push({sku:x.it.sku,name:x.it.name,qty,cost:x.it.cost,received:0});}
  if(!lines.length)return toast('Enter at least one order quantity.','err');
+ const budget=rbBudgetValue(),cost=sum(lines.map(x=>Math.ceil(x.cost*100-1e-7)*x.qty))/100;if(budget!==null&&(cost>budget||lines.some(x=>x.qty>(g.lines.find(y=>y.it.sku===x.sku)?.qty||0))))return toast('Stay within the budget allocation or clear the budget to edit freely.','err');
  const before=ssRaw();ssBusy=true;
- try{await ssQueue;DB.pos.unshift({id:'PO-'+String(++DB.seq),store:g.store,sup:g.sup,status:'Draft',date:new Date(),eta:g.arrival,lines});const raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBasketReview=null;ssBusy=false;ssScheduleCloud();closeModal();S.poTab='Draft';go('orders');toast('Draft purchase order saved.');}
+ try{await ssQueue;DB.pos.unshift({id:'PO-'+String(++DB.seq),store:g.store,sup:g.sup,status:'Draft',date:new Date(),eta:g.arrival,lines});const raw=ssRaw();await ssLocalWrite(raw);ssLastSaved=ssQueued=raw;ssBasketReview=null;if(budget!==null)S.rbBudget[S.store]=Math.max(0,Math.round((budget-cost)*100)/100);ssBusy=false;ssScheduleCloud();closeModal();S.poTab='Draft';go('orders');toast('Draft purchase order saved.');}
  catch(e){ssRestore(before);ssBusy=false;toast('Order not saved: '+e.message,'err');}
 }
 function ssBasketExport(){
@@ -1980,7 +2002,7 @@ function pageReplenishment(){
  const scoped=DB.inventory.filter(i=>S.store==='ALL'||i.store===S.store),groups=ssBasketGroups(),sel=scoped.find(i=>i.id===S.rpId)||scoped[0];if(sel)S.rpId=sel.id;
  const tab=S.ssOrderTab||'supplier';
  return pageHead('Smart orders','Know what to order for your next delivery.','<button class="btn" onclick="importModal(\'sales\')">Import sales</button><button class="btn" onclick="ssBasketExport()">Export next orders</button>')+
- '<details style="margin-bottom:14px"><summary style="cursor:pointer;padding:10px">Optional: weather and local events</summary>'+rbContextPanel()+'</details><div class="row" style="gap:8px;margin-bottom:16px;flex-wrap:wrap"><button class="btn '+(tab==='supplier'?'primary':'')+'" onclick="S.ssOrderTab=\'supplier\';render()">Supplier orders</button><button class="btn '+(tab==='product'?'primary':'')+'" onclick="S.ssOrderTab=\'product\';render()">Individual product</button></div>'+
+ rbProfitPanel(groups)+'<details style="margin-bottom:14px"><summary style="cursor:pointer;padding:10px">Optional: weather and local events</summary>'+rbContextPanel()+'</details><div class="row" style="gap:8px;margin-bottom:16px;flex-wrap:wrap"><button class="btn '+(tab==='supplier'?'primary':'')+'" onclick="S.ssOrderTab=\'supplier\';render()">Supplier orders</button><button class="btn '+(tab==='product'?'primary':'')+'" onclick="S.ssOrderTab=\'product\';render()">Individual product</button></div>'+
  (!sel?'<div class="panel"><div class="panel-body"><h3>Add inventory to begin</h3><button class="btn primary" data-act="import-csv">Import products</button></div></div>':tab==='product'?'<div class="panel" style="margin-bottom:12px"><div class="panel-body"><label class="field"><span>Select product</span><select id="rpSel">'+scoped.map(i=>'<option value="'+esc(i.id)+'" '+(i.id===sel.id?'selected':'')+'>'+esc(i.name)+' — '+esc(storeOf(i.store).city)+'</option>').join('')+'</select></label></div></div>'+ssCoveragePanel(sel):
  '<div class="kpis" style="margin-bottom:16px">'+kpiCard('Products to order',num(sum(groups.map(g=>g.lines.length))),'','')+kpiCard('Expected order cost',money(sum(groups.map(g=>g.total))),'','')+kpiCard('Supplier orders',num(groups.filter(g=>g.lines.length).length),'','')+'</div>'+groups.map((g,i)=>ssBasketCard(g,i)).join('')+'<p class="tiny muted">Forecasts use recorded sales and delivery schedules. Weather and manually saved sporting-event dates are included when available. No order is sent without your action.</p>');
 }
