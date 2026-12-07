@@ -1,5 +1,5 @@
 /* Offline app shell. All checkout code and styles are embedded in index.html. */
-const CACHE='smartstock-shell-v18';
+const CACHE='smartstock-shell-v19';
 const HOME=new URL('./',self.registration.scope).href;
 const assets=['','manifest.webmanifest','icon-192.png','icon-512.png','zxing.min.js','zxing-LICENSE.txt'].map(p=>new URL(p,HOME).href);
 self.addEventListener('install',event=>event.waitUntil((async()=>{
@@ -34,7 +34,7 @@ self.addEventListener('fetch',event=>{
      await cache.put(HOME,res.clone());return res;
     }
     return fallback||res;
-   }catch(e){return fallback||new Response('Connect once to install SmartStock.',{status:503,headers:{'Content-Type':'text/plain'}});}
+   }catch(e){return fallback||new Response('Connect once to install Retail Buddy.',{status:503,headers:{'Content-Type':'text/plain'}});}
    finally{clearTimeout(timer);}
   })());return;
  }
