@@ -1,12 +1,12 @@
 {
   "id": "/",
-  "name": "SmartStock EPOS",
-  "short_name": "SmartStock",
+  "name": "Retail Buddy",
+  "short_name": "Retail Buddy",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#F3F5F9",
-  "theme_color": "#0C1533",
+  "theme_color": "#14274b",
   "icons": [
     {
       "src": "/icon-192.png",
