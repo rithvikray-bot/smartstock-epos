@@ -2613,9 +2613,12 @@ function pageStores(){
 }
 
 /* ---------- Settings ---------- */
+function rbEposPanel(){return '<section class="rb-panel" style="margin-bottom:16px"><h3>Connect EPOS Now</h3><p class="muted">Read-only product and stock import. Choose a location, preview records, then download an inventory CSV for review and import.</p><div class="row" style="flex-wrap:wrap"><label class="field"><span>EPOS location ID</span><input id="rbEposLocation" type="number" min="1" value="1"></label><button class="btn primary" onclick="rbEposPreview()">Preview '+(ssDemo?'sample':'connected')+' inventory</button></div><div id="rbEposResult" aria-live="polite"></div><p class="tiny muted">Live connection requires server-side credentials. Sales history remains a separate CSV import. No changes are sent to EPOS Now.</p></section>';}
+async function rbEposPreview(){const out=$('#rbEposResult'),location=Number($('#rbEposLocation')?.value);if(!Number.isSafeInteger(location)||location<1)return toast('Enter a valid location ID.','err');out.textContent='Loading inventory…';try{const res=await fetch('/api/epos-now',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location,demo:ssDemo,key:ssDemo?'':(typeof ssCloudKey==='string'?ssCloudKey:'')})});const data=await res.json();if(!res.ok)throw Error(data.error||'Connection failed');const rows=data.rows;out.innerHTML='<p><b>'+rows.length+' products</b> · '+(data.demo?'Sample data':'Live read-only snapshot')+'</p><button class="btn" id="rbEposDownload">Download inventory CSV</button><button class="btn" onclick="importModal(\'products\')">Open inventory import</button>';$('#rbEposDownload').onclick=()=>ssDownloadCsv(['sku,name,barcode,current_stock,selling_price,cost_price',...rows.map(x=>[x.sku,x.name,x.barcode,x.stock,x.price,x.cost].map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(','))].join('\n'),'epos-now-inventory.csv');}catch(e){out.textContent=e.message;}}
 function pageSettings(){
   return `
   ${pageHead('Settings','Business details, reorder defaults and workspace preferences.')}
+  ${rbEposPanel()}
   <div class="grid" style="grid-template-columns:1fr 1fr;align-items:start">
     <div class="panel"><div class="panel-head"><h3>Business profile</h3></div><div class="panel-body grid" style="gap:14px">
       <label class="field"><span>Business name</span><input type="text" value="Central Convenience Group (demo)"></label>
