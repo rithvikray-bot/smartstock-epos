@@ -1,5 +1,5 @@
 /* Offline app shell. All checkout code and styles are embedded in index.html. */
-const CACHE='smartstock-shell-v25';
+const CACHE='smartstock-shell-v26';
 const HOME=new URL('./',self.registration.scope).href;
 const assets=['','manifest.webmanifest','icon-192.png','icon-512.png','zxing.min.js','zxing-LICENSE.txt'].map(p=>new URL(p,HOME).href);
 self.addEventListener('install',event=>event.waitUntil((async()=>{
