@@ -557,6 +557,14 @@ tbody tr:hover{background:var(--sunk)}
 <script src="/zxing.min.js" defer></script>
 <style>
 #ssWelcome{min-height:100dvh;background:#f5f7fb;color:#14243a;padding:clamp(20px,5vw,70px);overflow:auto}.ss-entry{max-width:1160px;margin:auto}.ss-entry-brand{display:flex;align-items:center;gap:12px;margin-bottom:clamp(30px,7vw,85px)}.ss-entry-brand img{border-radius:12px}.ss-entry-brand strong{font-size:22px;letter-spacing:-.6px}.ss-entry-brand span{font-size:12px;color:#52647b;border-left:1px solid #ccd6e4;padding-left:12px}.ss-entry-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:clamp(28px,6vw,90px);align-items:center}.ss-eyebrow{font-size:11px;font-weight:800;letter-spacing:.13em;color:#315da7}.ss-entry h1{font-size:clamp(36px,5vw,65px);line-height:1.06;letter-spacing:-.05em;margin:16px 0}.ss-intro{font-size:18px;line-height:1.6;color:#52647b;max-width:500px}.ss-entry-options{display:grid;gap:12px;margin:30px 0 18px}.ss-entry-choice{display:flex;align-items:center;gap:15px;border:1px solid #d5deea;background:#fff;border-radius:16px;padding:18px;color:#14243a;text-decoration:none;box-shadow:0 4px 14px #162b4d08}.ss-entry-choice:hover{border-color:#3464c6;transform:translateY(-1px)}.ss-entry-choice:focus-visible{outline:3px solid #6493ff;outline-offset:3px}.ss-entry-choice div{flex:1}.ss-entry-choice strong{font-size:17px}.ss-entry-choice p{font-size:13px;line-height:1.45;margin:5px 0 0;color:#52647b}.ss-choice-icon{font-size:24px;background:#eaf0ff;color:#2457b9;width:44px;height:44px;display:grid;place-items:center;border-radius:12px}.ss-choice-real{background:#174da9;color:white;border-color:#174da9}.ss-choice-real p{color:#e0ebff}.ss-entry small{color:#52647b;font-size:12px}.ss-entry-preview{background:#122b4c;color:white;padding:32px;border-radius:25px;box-shadow:0 24px 65px #142b4c25}.ss-entry-preview .ss-eyebrow,.ss-entry-preview small{color:#a9c5eb}.ss-entry-preview h2{font-size:27px;margin:12px 0 24px}.ss-preview-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ss-preview-row div{background:#ffffff12;padding:16px;border-radius:13px}.ss-preview-row strong{display:block;font-size:27px;margin-top:6px}.ss-preview-chart{display:flex;align-items:end;gap:12px;height:150px;margin:28px 0 20px}.ss-preview-chart span{flex:1;background:linear-gradient(#78b9f9,#386ac8);border-radius:6px 6px 0 0}.ss-preview-note{background:#ffffff12;padding:14px;border-radius:10px;margin-bottom:12px;font-size:13px}.ss-mode{font-size:12px;font-weight:750;padding:6px 10px;border-radius:8px;background:#eaf0ff;color:#234c98;white-space:nowrap}.ss-mode[data-demo="true"]{background:#fff0d4;color:#805000}.ss-advanced summary{cursor:pointer;color:var(--muted);font-weight:700;padding:14px 12px;font-size:13px}.ss-quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:0 0 18px}.ss-quick button{justify-content:flex-start;min-height:48px;text-align:left}.ss-demo-only{display:none}body[data-ss-mode="demo"] .ss-demo-only{display:initial}body[data-ss-mode="demo"] .ss-real-only{display:none!important}body[data-ss-mode="welcome"] #ssMobileNav,body[data-ss-mode="welcome"] #ssOfflineBadge{display:none!important}.navitem{font-size:14px}.panel,.kpi{border-radius:16px}.btn:focus-visible,.navitem:focus-visible{outline:3px solid #6493ff;outline-offset:2px}@media(max-width:760px){.ss-entry-grid{grid-template-columns:1fr}.ss-entry-preview{display:none}.ss-entry-brand span{display:none}.ss-entry-brand{margin-bottom:36px}.ss-mode{font-size:10px;padding:5px 7px}.ss-quick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style><style>
+:root[data-theme="light"]{--canvas:#eef1f4;--paper:#fff;--sunk:#f6f8fa;--line:#e4e8ec;--ink:#142530;--muted:#657582;--blue:#2585e6;--blue-deep:#176bc4;--sb-bg:#142c39;--sb-active:#39515e;--sb-ink:#d2dfe5;--sb-line:#29414d;--shadow-s:0 2px 8px #142c3908}
+:root[data-theme="light"] .sidebar{border-radius:18px;margin:10px;height:calc(100% - 20px)}
+:root[data-theme="light"] .topbar{border:0;border-radius:14px;margin:10px 12px 0 8px}
+.card,.panel{border-radius:16px}.navitem.active{box-shadow:none;border-radius:24px}.sb-group{color:#a8bbc5}.btn.primary{background:linear-gradient(135deg,#48a5f5,#1674d5);border-color:transparent}.content{padding:20px}
+.ss-copilot-banner{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:linear-gradient(115deg,#176cc8,#46a9f6);color:white;padding:22px;border-radius:18px;margin:0 0 18px}.ss-copilot-banner h3{font-size:21px;margin:0 0 5px}.ss-copilot-banner p{margin:0;color:#e8f5ff}.ss-copilot-banner .btn{color:#145caa;background:white;border:0}
+.ssa-log{min-height:240px!important;max-height:48vh!important}.ssa-msg{padding:14px!important;font-size:14px!important}.ssa-bot{border-radius:4px 16px 16px 16px!important}.ssa-user{border-radius:16px 4px 16px 16px!important}
+@media(max-width:760px){:root[data-theme="light"] .sidebar{margin:0;height:100%;border-radius:0}:root[data-theme="light"] .topbar{margin:0;border-radius:0}.content{padding:12px}.ss-copilot-banner{padding:16px}.ssa-log{min-height:160px!important}}
 </style></head>
 <body>
 
@@ -4214,6 +4222,7 @@ function todayGreen(g){
 }
 function ssHomeSales(){const day=ssUKDay(),receipts=E.sales.filter(s=>!s.voided&&ssUKDay(s.ts)===day&&(S.store==='ALL'||s.store===S.store));return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div><h3>Today’s recorded sales</h3><div class="sub">UK trading date · '+esc(day)+' · device receipts</div></div><button class="btn sm" data-nav="saleshist">Sales history</button></div><div class="panel-body"><div class="row" style="flex-wrap:wrap;gap:12px"><div><div class="muted tiny">Revenue</div><b style="font-size:22px">'+money(sum(receipts.map(s=>s.total)))+'</b></div><div><div class="muted tiny">Transactions</div><b style="font-size:22px">'+receipts.length+'</b></div><button class="btn" onclick="ssViewCloudSales()">View cloud sales</button></div></div></div>';}
 function ssQuickActions(){return '<div class="ss-quick"><button class="btn primary" data-nav="pos">Start billing</button><button class="btn" data-act="add-product">Add product</button><button class="btn" data-act="import-csv">Import inventory</button><button class="btn" onclick="importModal(\'sales\')">Import sales</button><button class="btn" data-nav="replenishment">Plan next order</button><button class="btn" onclick="ssaOpen(\'shop\')">Ask assistant</button></div>';}
+function ssCopilotBanner(){return `<section class="ss-copilot-banner"><div><h3>Meet your Retail Copilot</h3><p>${ssDemo?"Explore your demo store":"Ask about your store"} · Stock, sales and smarter orders</p></div><button class="btn" onclick="ssaOpen(\'shop\')">✦ Start a conversation</button></section>`;}
 function pageToday(){
   if(DB.clean&&!DB.inventory.length)return pageHead('Welcome to SmartStock','Your real workspace starts at zero.')+ssQuickActions()+ssHomeSales()+'<div class="panel"><div class="panel-body"><h3>Add your first product</h3><p>0 products · 0 stock · 0 demo sales</p><div class="row" style="flex-wrap:wrap"><button class="btn primary" data-act="add-product">Add product</button><button class="btn" data-act="import-csv">Import inventory CSV</button></div></div></div>';
   const D=todayData(), h=DB.clean?new Date().getHours():AI_NOW.getHours();
@@ -4228,7 +4237,7 @@ function pageToday(){
   return pageHead(`Good ${h<12?'morning':h<17?'afternoon':'evening'}`,
       `${(DB.clean?new Date():TODAY).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})} · ${S.store==='ALL'?'all stores':storeOf(S.store).name}`,
       `<button class="btn ssa-launch" onclick="ssaOpen(\'shop\')">✦ Ask SmartStock</button><button class="btn" data-nav="overview">Sales &amp; reports</button>`)+
-  `${ssQuickActions()}${ssHomeSales()}${flowStrip()}<div class="tday-sum">${sum1}</div>
+  `${ssCopilotBanner()}${ssQuickActions()}${ssHomeSales()}${flowStrip()}<div class="tday-sum">${sum1}</div>
    <section class="tday-sec"><div class="tday-h red"><span>🔴</span><h2>Action required</h2><em>${pend.length}</em>
       ${pend.length>1?`<button class="btn sm primary" data-ai="approve-all">Order all ${pend.length} · ${money(val)}</button>`:''}</div>
      ${D.reds.length?RV.map(todayRed).join(''):`<div class="tday-none">✓ Nothing is about to run out.</div>`}
@@ -4354,7 +4363,7 @@ function ssaParseItems(text){
 }
 function ssaLocalPlan(raw,mode){
  const q=String(raw||'').trim(),n=ssaNorm(q),period=/\byesterday\b/.test(n)?'yesterday':/\b(?:last 7 days|this week|past week|weekly)\b/.test(n)?'week':/\b(?:last 30 days|this month|monthly)\b/.test(n)?'month':'today';
- if(/^(?:hi|hello|hey|help|what can you do)$/.test(n))return {intent:'help',items:[],period};
+ if(/^(?:hi|hello|hey|help|what can you do|good morning|good afternoon|good evening|thanks|thank you)$/.test(n))return {intent:'help',items:[],period};
  if(/\b(?:delete|void|refund|cancel|pay|checkout|complete sale|charge card|clear cart|reset|approve|send order|set stock|remove stock)\b/.test(n))return {intent:'restricted',items:[],period};
  const purchase=/\b(?:purchase order|supplier order|order from supplier|create (?:an? )?order|place (?:an? )?order|purchase bill)\b/.test(n);
  const receive=/\b(?:receive|restock|stock delivery|delivery received|add .+ (?:to|into) (?:stock|inventory)|(?:stock|stocks) (?:need|needs) to be added|increase stock)\b/.test(n);
@@ -4367,13 +4376,13 @@ function ssaLocalPlan(raw,mode){
   const items=ssaParseItems(body);return {intent,items,period};
  }
  if(/(?:^|\b)(?:out of stock|stockouts?|zero stock|low stock|running low|below reorder)(?:\b|$)/.test(n))return {intent:/out of stock|stockout|zero stock/.test(n)?'out':'low',items:[],period};
- if(/\b(?:what should i (?:order|reorder|buy)|what to order|reorder recommendations|replenishment|recommended orders|what needs ordering)\b/.test(n))return {intent:'reorder_list',items:[],period};
- if(/\b(?:top sell|best sell|fastest sell|fast moving|most sold)/.test(n))return {intent:'top',items:[],period};
+ if(/\b(?:what should i (?:order|reorder|buy|stock)|what to order|reorder recommendations|replenishment|recommended orders|what needs ordering|what do i need to order|what products should i order|suggest an order)\b/.test(n))return {intent:'reorder_list',items:[],period};
+ if(/\b(?:top sell|best sell|fastest sell|fast moving|most sold|best performing|most popular)/.test(n))return {intent:'top',items:[],period};
  if(/\b(?:sales|revenue|turnover|profit|transactions|sold today|sold yesterday|sold this week|total sold)\b/.test(n)){
   const p=q.match(/(?:how many|how much)\s+(.+?)\s+(?:did we sell|were sold|sold|have we sold)/i);
   return {intent:p?'product_sales':'sales',items:p?[{product:p[1],qty:null}]:[],period};
  }
- if(/\b(?:expiry|expiring|expires|expired|best before)\b/.test(n))return {intent:'expiry',items:[],period};
+ if(/\b(?:expiry|expiring|expires|expired|best before|going out of date)\b/.test(n))return {intent:'expiry',items:[],period};
  if(/\b(?:inventory value|stock value|total stock|total inventory|how many products|how much stock do we have)\b/.test(n))return {intent:'value',items:[],period};
  if(/\b(?:open orders|purchase orders|pending orders|what is due|what s due|incoming stock|deliveries|delivery dates)\b/.test(n))return {intent:'orders',items:[],period};
  let intent='stock',term=q;
@@ -4398,11 +4407,11 @@ function ssaRender(){
 function ssaCancel(){SSA.plan=null;ssaRender();}
 function ssaOpen(mode='shop'){
  if(!ssReady)return toast('Device storage is not ready.','err');SSA.mode=mode;SSA.store=mode==='pos'?eStore():S.store==='ALL'?STORES[0].id:S.store;SSA.plan=null;SSA.epoch++;
- if(!SSA.messages.length)SSA.messages.push({role:'assistant',text:SSA_HELP});
- modal({wide:true,title:'SmartStock AI assistant',sub:'Chat or speak · grounded in your device’s current shop records',body:
+ if(!SSA.messages.length)SSA.messages.push({role:'assistant',text:(ssDemo?'Welcome to your demo store! ':'Welcome to your store! ')+'I can check your inventory, review sales and recommend orders using the selected store records. '+SSA_HELP});
+ modal({wide:true,title:'SmartStock Retail Copilot',sub:'Chat or speak · local intelligence · no paid AI API',body:
  '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="ssaStore" onchange="ssaChangeStore(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===SSA.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="ssa-switch"><input type="checkbox" id="ssaVoice" '+(SSA.voice?'checked':'')+' onchange="SSA.voice=this.checked"> Read responses aloud</label></div>'+
  '<div id="ssaLog" class="ssa-log" aria-live="polite"></div><div id="ssaPlan"></div><div class="ssa-chips"><button class="btn sm" onclick="ssaQuick(\'What is low stock?\')">Low stock</button><button class="btn sm" onclick="ssaQuick(\'What should I reorder?\')">Reorder</button><button class="btn sm" onclick="ssaQuick(\'Sales today\')">Sales today</button><button class="btn sm" onclick="ssaQuick(\'Open purchase orders\')">Incoming orders</button></div>'+
- '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaSend(true)">Interpret with online AI</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Online AI sends only your command text to Vercel AI Gateway; shop records stay on the device. Online AI requires a connected workspace and available credits. Do not include personal data or credentials.</p>',
+ '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaQuick(\'What should I reorder?\')">Plan stock order</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Retail assistant uses local command matching and recorded shop data. No paid AI API is required. Browser voice recognition may use your device provider.</p>',
  foot:'<button class="btn" data-act="close-modal">Close</button>'});ssaRender();
 }
 function ssaChangeStore(store){SSA.store=store;SSA.plan=null;SSA.epoch++;ssaMessage('assistant','Store changed to '+(storeOf(store)?.name||store)+'.');}
@@ -4426,7 +4435,7 @@ function ssaSalesPeriod(period){const end=period==='yesterday'?ssDateShift(ssUKD
 function ssaRead(intent,items,period,store){
  const inv=DB.inventory.filter(i=>i.store===store),name=storeOf(store)?.name||store,range=ssaSalesPeriod(period),rs=E.sales.filter(r=>r.store===store&&!r.voided&&ssUKDay(r.ts)>=range.start&&ssUKDay(r.ts)<=range.end),fmt=(arr,fn)=>arr.slice(0,15).map(fn).join('\n')+(arr.length>15?'\n… '+(arr.length-15)+' more.':'');
  let answer='';
- if(intent==='help')return SSA_HELP;
+ if(intent==='help')return 'Happy to help with your store. '+SSA_HELP;
  if(intent==='restricted')return 'For safety, complete payments, voids, refunds, approvals, cancellations and stock corrections through their normal screens. I can prepare a cart, draft an order or receive a delivery with confirmation.';
  if(intent==='sales')return name+' · '+range.start+' to '+range.end+'\nCompleted sales: '+rs.length+'\nRevenue: '+money(sum(rs.map(r=>r.total)))+'\nUnits: '+sum(rs.flatMap(r=>r.lines.map(l=>l.qty)))+'\nGross profit (recorded cost): '+money(sum(rs.map(saleProfit)))+'\nCompleted device receipts only; imported unit history is not revenue. '+ssCloudText+'.';
  if(intent==='top'){const by=new Map();for(const r of rs)for(const l of r.lines){const x=by.get(l.sku)||{name:l.name,qty:0};x.qty+=l.qty;by.set(l.sku,x);}const top=[...by.values()].sort((a,b)=>b.qty-a.qty);return name+' · top products by completed receipt units, '+range.start+' to '+range.end+'\n'+(fmt(top,x=>x.name+': '+x.qty+' units')||'No completed sales in this period.');}
@@ -4496,6 +4505,7 @@ async function ssaConfirm(){
  }catch(e){if(ssBusy){ssRestore(before);ssBusy=false;}SSA.plan=null;ssaReply('Nothing committed: '+e.message);}finally{SSA.busy=false;ssBusy=false;}
 }
 async function ssaSend(online=false){
+ online=false; // Local-first: never call a metered language model from the assistant.
  const input=$('#ssaInput');if(!input||SSA.busy)return;const q=input.value.trim();if(!q)return;input.value='';SSA.plan=null;SSA.last=q;ssaMessage('user',q);SSA.busy=true;const epoch=SSA.epoch;
  try{
   let p;
