@@ -1088,6 +1088,13 @@ function expectedStock(it){ return it.stock; }
    3. trend     = mean(last 7) / mean(previous 7), clamped to ±15%
    forecast[i]  = baseline × dowFactor × trend
    This is an explicitly simple statistical baseline, not a trained model. */
+function rbDemand(hist){
+ const models=[['Balanced',h=>.35*avg(h.slice(-7))+.25*avg(h.slice(-14))+.15*avg(h.slice(-30))+.15*avg(h.filter((_,i)=>(h.length-i)%7===0).slice(-8))+.10*avg(h.slice(-90))],['Recent trend',h=>.5*avg(h.slice(-7))+.3*avg(h.slice(-14))+.2*avg(h.slice(-30))],['Weekly seasonal',h=>avg(h.filter((_,i)=>(h.length-i)%7===0).slice(-8))],['Stable',h=>avg(h.slice(-28))]];
+ const start=Math.max(14,hist.length-21),actual=hist.slice(start),den=sum(actual);
+ const ranked=models.map(([name,fn])=>({name,fn,error:sum(actual.map((v,i)=>Math.abs(v-fn(hist.slice(0,start+i)))))})).sort((a,b)=>a.error-b.error);
+ const best=actual.length>=7?ranked[0]:{name:models[0][0],fn:models[0][1],error:0};
+ return {name:best.name,units:Math.max(0,best.fn(hist)),wape:actual.length>=7&&den>0?best.error/den:null};
+}
 function forecast(store,sku,horizon){
   const info=ssHistoryInfo(store,sku),hist=info.completed,anchor=info.anchor;
   if(hist.length<14) return {ok:false,reason:'Not enough sales history to forecast.',daily:[],total:0};
@@ -1158,9 +1165,9 @@ function recommend(it,mult=1){
   const hist = ssForecastHistory(it.store, it.sku);
   if(hist.length<14) return ssManualOrder(it,mult);
   const a7=avg(hist.slice(-7)), a14=avg(hist.slice(-14)), a30=avg(hist.slice(-30));
-  const dailyDemand = (0.50*a7 + 0.30*a14 + 0.20*a30)*mult;
+  const model=rbDemand(hist); const dailyDemand = model.units*mult;
   const reviewPeriod = Math.min(coverOf(p), CFG.reviewPeriodCap);
-  const onOrder = onOrderUnits(it.store, it.sku);
+  const anchor=ssHistoryAnchor(it.store,it.sku); const cutoff=addDays(anchor,sup.lead+reviewPeriod); const onOrder=sum(inboundLines(it.store,it.sku).filter(x=>x.eta>=anchor&&x.eta<=cutoff).map(x=>x.qty));
 
   let out = computeOrder({dailyDemand, stock:it.stock, onOrder, lead:sup.lead,
     safetyDays:CFG.safetyDays, reviewPeriod, pack:it.pack||p.pack, moq:sup.moq});
@@ -1182,7 +1189,7 @@ function recommend(it,mult=1){
     if(gap>0){ const pack=it.pack||p.pack;qty=Math.ceil(gap/pack)*pack; if(qty<sup.moq) qty=Math.ceil(sup.moq/pack)*pack; }
     out = {...out, qty, gap, status: qty>0?out.status:'No action'};
   }
-  return {...out, manual:false,historyDays:hist.length,wasteNote, a7, a14, a30, forecastTotal: dailyDemand*(sup.lead+reviewPeriod)};
+  return {...out, model:model.name,wape:model.wape,manual:false,historyDays:hist.length,wasteNote, a7, a14, a30, forecastTotal: dailyDemand*(sup.lead+reviewPeriod)};
 }
 
 function allRecommendations(){
@@ -1335,9 +1342,9 @@ function renderNav(){
   const k=kpis();
   const counts={replenishment:k.recs,waste:k.expiry,...aiCounts()};
   document.querySelectorAll('#ssMobileNav [data-nav]').forEach(b=>{const active=b.dataset.nav===S.page;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
-  const primary=['today','pos','inventory','replenishment','orders','saleshist','settings']; const all=NAV.flatMap(g=>g.items);const groups=[{group:'Workspace',items:primary.map(id=>all.find(x=>x.id===id)).filter(Boolean)}];const advanced=all.filter(i=>!primary.includes(i.id));
+  const primary=['today','inventory','replenishment','forecasting','orders','pos','saleshist','settings']; const all=NAV.flatMap(g=>g.items);const groups=[{group:'Workspace',items:primary.map(id=>all.find(x=>x.id===id)).filter(Boolean)}];const advanced=all.filter(i=>!primary.includes(i.id));
   const modeTitle=$('#ssModeTitle'),modeDesc=$('#ssModeDesc'),modeChip=$('#ssModeChip');if(modeTitle)modeTitle.textContent=ssDemo?'Demo store':'Real store';if(modeDesc)modeDesc.textContent=ssDemo?'Practice safely with sample data.':'Your own inventory and sales.';if(modeChip){modeChip.textContent=ssDemo?'Demo':'Real store';modeChip.dataset.demo=String(ssDemo);}
-  const labels={today:'Dashboard',pos:'Billing',saleshist:'Sales',orders:'Orders',replenishment:'Replenishment'};
+  const labels={today:'Today',pos:'EPOS billing',saleshist:'Sales history',orders:'Purchase orders',forecasting:'Sales & forecast',replenishment:'Smart orders'};
   const make=g=>`
     <div class="sb-group">${g.group}</div>
     ${g.items.map(i=>`<button class="navitem ${S.page===i.id?'active':''}" data-nav="${i.id}">
@@ -2011,7 +2018,7 @@ function whyModal(id){
       <div class="why" style="margin:0;flex:1;min-width:180px"><div class="tiny muted" style="font-weight:700;margin-bottom:4px">INPUT</div>
         <div class="tiny">90 days of sales · current stock · lead time · MOQ · pack size · day-of-week pattern · expiry date</div></div>
       <div class="why" style="margin:0;flex:1;min-width:180px;text-align:center;background:var(--blue-soft);border-color:var(--blue)"><div class="tiny" style="font-weight:700;color:var(--blue)">→ Retail Buddy engine →</div>
-        <div class="tiny muted">Weighted 7/14/30d demand → Smart Order formula</div></div>
+        <div class="tiny muted">Backtested demand model → Smart Order formula</div></div>
       <div class="why" style="margin:0;flex:1;min-width:180px"><div class="tiny muted" style="font-weight:700;margin-bottom:4px">OUTPUT</div>
         <div class="tiny">Recommended order: <b style="color:var(--blue)">${rec.qty} units</b> · ${esc(rec.reason)}</div></div>
     </div>
@@ -2133,7 +2140,7 @@ function whySmartStockModal(){
     </div>
 
     <div class="notice" style="border-color:var(--blue);background:var(--blue-soft);color:var(--ink)">
-      <b>What this prototype actually is today:</b> the forecasting layer is a deterministic weighted moving average (0.50 × 7-day + 0.30 × 14-day + 0.20 × 30-day), not a trained machine learning model. The replenishment engine is rules-based arithmetic, not an autonomous purchasing system — Retail Buddy never sends an order to a supplier; a manager always approves it. An optional LLM layer could generate natural-language summaries in future, but it does not decide order quantities, now or in any planned version.
+      <b>What this prototype actually is today:</b> the forecasting layer is a deterministic weighted moving average (adaptive selection from four historical demand models), not a trained machine learning model. The replenishment engine is rules-based arithmetic, not an autonomous purchasing system — Retail Buddy never sends an order to a supplier; a manager always approves it. An optional LLM layer could generate natural-language summaries in future, but it does not decide order quantities, now or in any planned version.
     </div>
 
     <h3 style="font-size:14.5px;margin:20px 0 8px">Data onboarding roadmap</h3>
@@ -2274,7 +2281,7 @@ function expiryRows(){
     const d=daysToExpiry(i);
     const hist=salesOf(i.store,i.sku);
     const a7=avg(hist.slice(-7)), a14=avg(hist.slice(-14)), a30=avg(hist.slice(-30));
-    const forecastDaily = 0.50*a7+0.30*a14+0.20*a30;
+    const forecastDaily = rbDemand(hist).units;
     const rate=a14; // recent sales rate shown on the table, unweighted 14-day
     const inbound=onOrderUnits(i.store,i.sku);
     const willSell=forecastDaily*Math.max(0,d);
@@ -2561,7 +2568,7 @@ function pageSettings(){
       <div class="panel-body grid" style="gap:14px">
         <label class="field"><span>Safety stock (days of forecast demand)</span><input type="number" id="cfgSafetyDays" value="${CFG.safetyDays}" min="0" step="0.5"></label>
         <label class="field"><span>Review period cap (days, category cover is capped at this)</span><input type="number" id="cfgReviewCap" value="${CFG.reviewPeriodCap}" min="1"></label>
-        <label class="field"><span>Forecast weighting</span><input type="text" value="0.50 × 7-day + 0.30 × 14-day + 0.20 × 30-day average" disabled></label>
+        <label class="field"><span>Forecast weighting</span><input type="text" value="adaptive selection from four historical demand models average" disabled></label>
         <label class="field"><span>Round order quantities</span><select><option selected>Up to supplier pack size</option><option>To nearest unit</option></select></label>
         <button class="btn primary" data-act="save-settings">Save defaults</button>
       </div></div>
@@ -3572,7 +3579,7 @@ const aiChips=a=>`<div class="ai-chips">${a.map(([l,v,c])=>`<div class="ai-chip"
 
 function aiStats(it){
   const h=ssForecastHistory(it.store,it.sku), a7=avg(h.slice(-7)), a14=avg(h.slice(-14)), a30=avg(h.slice(-30)), base=avg(h.slice(-30,-7));
-  return {a7,base,pred:0.5*a7+0.3*a14+0.2*a30,surge:base>0?a7/base-1:0,d3:avg(h.slice(-3)),h};
+  return {a7,base,pred:rbDemand(h).units,surge:base>0?a7/base-1:0,d3:avg(h.slice(-3)),h};
 }
 function stockoutAt(stock,pd){
   if(pd<=0) return null; const hr=pd/16, rem=Math.max(0,22-(AI_NOW.getHours()+AI_NOW.getMinutes()/60));
@@ -3587,21 +3594,10 @@ function fmtWhen(d,real=false){
 }
 function aiRow(it){
   const st=aiStats(it), sp=supplier(it.sup), baseP=cat(it.sku),p={...baseP,pack:it.pack||baseP.pack};
-  if(ssReal(it.store,it.sku)||st.h.length<14){const rec=recommend(it),pd=rec.manual?0:rec.dailyDemand,cover=it.stock===0?0:pd>0?it.stock/pd:Infinity;const out=it.stock===0?new Date():pd>0?new Date(Date.now()+cover*86400000):null;return {it,st,sp,p,cover,q:rec.qty,conf:rec.manual?0:st.h.length>=60?85:60,out,tgt:rec.lead+rec.cover+CFG.safetyDays,pd,base:Math.round(st.base),pred:Math.round(pd),flag:rec.qty>0,why:rec.reason,manual:rec.manual,real:true,historyDays:st.h.length};}
-  const pd=Math.max(st.pred,.1);
-  const cover=it.stock/pd, tgt=sp.lead+(AI_REVIEW[it.cat]||3), onO=onOrderUnits(it.store,it.sku);
-  const gap=pd*tgt-it.stock-onO; let q=gap>0?Math.ceil(gap/p.pack)*p.pack:0;
-  if(q>0&&q<sp.moq) q=Math.ceil(sp.moq/p.pack)*p.pack;
-  const cutF=DB.ai.cut[it.id]; if(q>0&&cutF) q=Math.max(p.pack,Math.floor(q*(1-cutF)/p.pack)*p.pack); // “reduce next order” from Today
-  const h=st.h.slice(-28), mean=avg(h), cv=mean>0?Math.sqrt(avg(h.map(x=>(x-mean)**2)))/mean:1;
-  const conf=DB.ai.conf[it.id]||Math.round(clamp(96-cv*38-Math.abs(st.surge)*10,68,97));
-  const out=it.stock<=0?AI_NOW:stockoutAt(it.stock,pd);
-  let why=[];
-  if(st.surge>=.15) why.push(`Sales running ${Math.round(st.surge*100)}% above the 3-week norm`);
-  why.push(it.stock<=0?'out of stock now':cover<1?`only ${Math.max(1,Math.round(cover*16))} trading hours of cover left`:`${cover.toFixed(1)} days of cover vs a ${sp.lead}-day supplier lead time`);
-  why.push(`order tops up to ${tgt} days of forecast demand`);
-  return {it,st,sp,p,cover,q,conf,out,tgt,pd,base:Math.round(st.base),pred:Math.round(pd),
-    flag:q>0&&(cover<sp.lead+1.6),why:why.join('; ')+'.'};
+  const rec=recommend(it),pd=rec.manual?0:rec.dailyDemand,cover=it.stock===0?0:pd>0?it.stock/pd:Infinity;
+  const real=ssReal(it.store,it.sku),out=it.stock===0?(real?new Date():AI_NOW):pd>0?(real?new Date(Date.now()+cover*86400000):stockoutAt(it.stock,pd)):null;
+  return {it,st,sp,p,cover,q:rec.qty,conf:rec.wape==null?0:Math.round(clamp(100*(1-rec.wape),0,100)),out,tgt:rec.lead+rec.cover+CFG.safetyDays,pd,base:Math.round(st.base),pred:Math.round(pd),flag:rec.qty>0,why:rec.reason,manual:rec.manual,real,historyDays:st.h.length};
+
 }
 function aiRecs(){
   const rows=[];
@@ -4241,8 +4237,8 @@ function todayRed(r){
       <div><span>Expected sales, next 3 days</span><b>${r.manual?'Need history':pd3}</b></div>
       <div><span>Will run out</span><b class="${when==='Now'||when==='Today'||when==='Tomorrow'?'hot':''}">${when}</b></div>
     </div>
-    <div class="tday-rec"><span>Recommendation</span><b>Order ${q} units</b>${q?` <small>· ${money(q*it.cost)} from ${esc(r.sp.name)}</small>`:''}</div>
-    <div class="tday-btns"><button class="btn primary tday-main" data-ai="approve" data-id="${id}" ${q?'':'disabled'}>Order from supplier</button>
+    <div class="tday-rec"><span>Recommendation</span><b>Order ${q} units (${Math.ceil(q/(it.pack||r.p.pack))} cases)</b>${q?` <small>· ${money(q*it.cost)} from ${esc(r.sp.name)}</small>`:''}</div>
+    <div class="tday-btns"><button class="btn primary tday-main" data-ai="approve" data-id="${id}" ${q?'':'disabled'}>Create purchase order</button>
       <button class="btn" data-ai="edit" data-id="${id}">Change quantity</button><button class="btn" data-ai="explain" data-id="${id}">Why?</button>
       <button class="btn ghost" data-ai="ignore" data-id="${id}">Not now</button></div></div>`;
 }
