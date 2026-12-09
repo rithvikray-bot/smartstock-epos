@@ -1,7 +1,7 @@
 import {CreateMLCEngine,prebuiltAppConfig} from '@mlc-ai/web-llm';
 let engine, model;
 const send=(id,type,data)=>self.postMessage({id,type,data});
-const choices=['Qwen2.5-3B-Instruct-q4f16_1-MLC','Qwen2.5-1.5B-Instruct-q4f16_1-MLC'];
+const choices=['Qwen2.5-7B-Instruct-q4f16_1-MLC','Qwen2.5-1.5B-Instruct-q4f16_1-MLC'];
 async function load(id,profile){
  if(engine&&model===choices[profile])return;
  if(engine){await engine.unload();engine=null;}
@@ -39,7 +39,7 @@ function query(tables,q){
     if(a.op==='count'){out.count=rs.length;continue;}
     const c=check(a.column),v=rs.map(r=>r[c]).filter(x=>typeof x==='number'&&Number.isFinite(x));
     let n=null;
-    if(v.length){if(a.op==='sum')n=v.reduce((x,y)=>x+y,0);else if(a.op==='avg')n=v.reduce((x,y)=>x+y,0)/v.length;else if(a.op==='min')n=Math.min(...v);else if(a.op==='max')n=Math.max(...v);else throw Error('Invalid aggregate');}
+    if(v.length){if(a.op==='sum')n=v.reduce((x,y)=>x+y,0);else if(a.op==='avg')n=v.reduce((x,y)=>x+y,0)/v.length;else if(a.op==='min')n=v.reduce((a,b)=>Math.min(a,b),Infinity);else if(a.op==='max')n=v.reduce((a,b)=>Math.max(a,b),-Infinity);else throw Error('Invalid aggregate');}
     out[a.op+'_'+c]=n===null?null:Math.round(n*100)/100;
    }return out;
   });
