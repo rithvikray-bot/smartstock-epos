@@ -23,3 +23,7 @@ fs.copyFileSync(zxingRoot+'/umd/index.min.js','public/zxing.min.js');
 fs.copyFileSync(zxingRoot+'/LICENSE','public/zxing-LICENSE.txt');
 
 require('esbuild').buildSync({entryPoints:['retail-ai-worker.mjs'],bundle:true,platform:'browser',format:'esm',target:'es2022',outfile:'public/retail-ai-worker.js',logLevel:'warning'});
+
+require('esbuild').buildSync({entryPoints:['retail-buddy-files.mjs'],bundle:true,platform:'browser',format:'esm',target:'es2022',external:['/retail-pdfjs/pdf.mjs','/retail-excel.js'],outfile:'public/retail-buddy-files.js',logLevel:'warning'});
+const pdfRoot=require('node:path').dirname(require.resolve('pdfjs-dist/package.json'));fs.mkdirSync('public/retail-pdfjs',{recursive:true});for(const name of ['pdf.mjs','pdf.worker.mjs'])fs.copyFileSync(pdfRoot+'/build/'+name,'public/retail-pdfjs/'+name);
+require('esbuild').buildSync({stdin:{contents:"import ExcelJS from 'exceljs/dist/exceljs.min.js'; export default ExcelJS;",resolveDir:process.cwd()},bundle:true,platform:'browser',format:'esm',target:'es2022',outfile:'public/retail-excel.js',logLevel:'warning'});
