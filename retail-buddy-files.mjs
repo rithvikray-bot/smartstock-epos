@@ -34,8 +34,8 @@ export async function orderPdf(report){
   if(y<98){newPage();tableHead();last='';}
   if(row.supplier!==last){if(y<120){newPage();tableHead();}text(row.supplier,40,y-8,10,bold,blue,510);y-=20;last=row.supplier;}
   text(row.name,40,y-8,10,bold,navy,248);text(row.sku+' | Arrival '+(row.arrival||'not set')+' | '+row.coverage_days+'d cover',40,y-21,8,font,gray,248);
-  text(row.stock,296,y-8,10,font,navy,45);text(row.qty,346,y-8,10,bold,navy,40);text(row.cases,390,y-8,10,font,navy,54);text(gbp(row.cost),464,y-8,10,bold,navy,90);
-  page.drawLine({start:{x:34,y:y-27},end:{x:561,y:y-27},thickness:.5,color:light});y-=33;
+  text((row.forecast_model||'Forecast')+(Number.isFinite(row.wape_pct)?' | WAPE '+row.wape_pct+'%':''),40,y-32,8,font,gray,248);text(row.stock,296,y-8,10,font,navy,45);text(row.qty,346,y-8,10,bold,navy,40);text(row.cases,390,y-8,10,font,navy,54);text(gbp(row.cost),464,y-8,10,bold,navy,90);
+  page.drawLine({start:{x:34,y:y-38},end:{x:561,y:y-38},thickness:.5,color:light});y-=44;
  }
  if(!report.rows.length)y=wrapped('No forecast-eligible order lines are recommended for this store and budget. Review missing history and blocked products below.',40,y-5,515,11,font,gray)-8;
  for(const [label,items] of [['Missing forecast history - manual review required',report.missing],['Blocked by draft order or accepted waste action',report.blocked]]){
