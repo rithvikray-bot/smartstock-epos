@@ -4541,15 +4541,15 @@ function rbv2Snapshot(store){
  if(sales.length===1)throw Error('No completed sales history available. Import real daily sales or switch to the demo workspace.');
  return {sales:rbv2CSV(sales),inventory:rbv2CSV(inventory),events:'',missing_zero:false,source:ssDemo?'Retail Buddy demo workspace (may contain recorded demo receipts)':'Retail Buddy recorded completed days; current inventory; GBP'};
 }
-function rbv2Open(){
+function rbv2Open(store){
  if(!ssReady)return toast('Device storage is not ready.','err');
- RBV2.store=SSA.store|| (S.store==='ALL'?STORES[0].id:S.store);RBV2.epoch++;RBV2.history=[];RBV2.busy=false;
+ RBV2.store=store||(S.store==='ALL'?STORES[0].id:S.store);RBV2.epoch++;RBV2.history=[];RBV2.busy=false;
  modal({wide:true,title:'Retail Buddy AI · Local analyst',sub:'Natural language · real data analysis · no paid model API',body:
  '<div class="notice"><b>Private local AI</b><p>Start the Retail Buddy V2 companion on this computer, approve this website origin, and paste its temporary pairing code. Store records are sent directly to your own computer, not to the AI Gateway. Read-only analysis; no stock changes.</p><p class="tiny">Website origin: '+esc(location.origin)+'</p></div>'+
  '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="rbv2Store" onchange="rbv2Change(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===RBV2.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="field"><span>Local pairing code</span><input type="password" autocomplete="off" id="rbv2Key" placeholder="From companion window"></label><button class="btn" onclick="rbv2Connect()">Connect local AI</button></div>'+
  '<p class="tiny muted" id="rbv2Status">Not connected. Chrome or Edge may request loopback network permission.</p><div id="rbv2Log" class="ssa-log" aria-live="polite"></div>'+
  '<label class="field"><span>Ask anything about this store</span><textarea id="rbv2Input" rows="3" maxlength="3000" placeholder="Why is stock value increasing? Compare demand and suggest a budget." onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();rbv2Send()}"></textarea></label>'+
- '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="rbv2Send" onclick="rbv2Send()">Ask AI</button><button class="btn" onclick="rbv2Clear()">Clear chat</button><button class="btn" onclick="ssaOpen()">Back to operational copilot</button></div><p class="tiny muted">Uses completed sales days only, current stock and first known inbound delivery. Revenue, expiry lots, live weather and sports feeds are not yet mapped. Forecasts may differ from the existing operational forecast.</p>',
+ '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="rbv2Send" onclick="rbv2Send()">Ask AI</button><button class="btn" onclick="rbv2Clear()">Clear chat</button><button class="btn" onclick="ssaOpen(\'shop\',true)">Back to operational copilot</button></div><p class="tiny muted">Uses completed sales days only, current stock and first known inbound delivery. Revenue, expiry lots, live weather and sports feeds are not yet mapped. Forecasts may differ from the existing operational forecast.</p>',
  foot:'<button class="btn" data-act="close-modal">Close</button>'});
  if(RBV2.key)$('#rbv2Key').value=RBV2.key;
  rbv2Render();
@@ -4574,14 +4574,15 @@ async function rbv2Send(){
 }
 
 function ssaCancel(){SSA.plan=null;ssaRender();}
-function ssaOpen(mode='shop'){
+function ssaOpen(mode='shop',operational=false){
+ if(mode==='shop'&&!operational)return rbv2Open();
  if(!ssReady)return toast('Device storage is not ready.','err');SSA.mode=mode;SSA.store=mode==='pos'?eStore():S.store==='ALL'?STORES[0].id:S.store;SSA.plan=null;SSA.epoch++;
  if(!SSA.messages.length)SSA.messages.push({role:'assistant',text:(ssDemo?'Welcome to your demo store! ':'Welcome to your store! ')+'I can check your inventory, review sales and recommend orders using the selected store records. '+SSA_HELP});
  modal({wide:true,title:'Retail Buddy Retail Copilot',sub:'Chat or speak · natural-language retail questions · verified store records',body:
- '<div style="margin-bottom:12px"><button class="btn primary" onclick="rbv2Open()">Open Retail Buddy AI · natural-language analyst</button></div>'+
+ '<div style="margin-bottom:12px"><button class="btn primary" onclick="rbv2Open(SSA.store)">Open Retail Buddy AI · natural-language analyst</button></div>'+
  '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="ssaStore" onchange="ssaChangeStore(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===SSA.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="ssa-switch"><input type="checkbox" id="ssaVoice" '+(SSA.voice?'checked':'')+' onchange="SSA.voice=this.checked"> Read responses aloud</label></div>'+
  '<div id="ssaLog" class="ssa-log" aria-live="polite"></div><div id="ssaPlan"></div><div class="ssa-chips"><button class="btn sm" onclick="ssaQuick(\'What is low stock?\')">Low stock</button><button class="btn sm" onclick="ssaQuick(\'What should I reorder?\')">Reorder</button><button class="btn sm" onclick="ssaQuick(\'Sales today\')">Sales today</button><button class="btn sm" onclick="ssaQuick(\'Open purchase orders\')">Incoming orders</button></div>'+
- '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaQuick(\'What should I reorder?\')">Plan stock order</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Demo uses online AI to interpret your wording when available, with local fallback. Only your question is sent; answers use store records. Browser voice recognition may use your device provider.</p>',
+ '<label class="field"><span>Ask a question or give a command</span><textarea id="ssaInput" rows="2" maxlength="500" placeholder="Receive 5 Coca-Cola into stock" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();ssaSend(false)}"></textarea></label><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn primary" onclick="ssaSend(false)">Send</button><button class="btn" id="ssaMic" onclick="ssaListen()">🎙 Speak</button><button class="btn" onclick="ssaQuick(\'What should I reorder?\')">Plan stock order</button><button class="btn" onclick="ssaClearChat()">Clear chat</button></div><p class="tiny muted" id="ssaVoiceStatus">Microphone needs permission. If unavailable on iPhone, use the keyboard’s dictation microphone. Operational copilot uses local command matching only. Open Retail Buddy AI for natural-language analysis. Browser voice recognition may use your device provider.</p>',
  foot:'<button class="btn" data-act="close-modal">Close</button>'});ssaRender();
 }
 function ssaChangeStore(store){SSA.store=store;SSA.plan=null;SSA.epoch++;ssaMessage('assistant','Store changed to '+(storeOf(store)?.name||store)+'.');}
@@ -4675,7 +4676,7 @@ async function ssaConfirm(){
  }catch(e){if(ssBusy){ssRestore(before);ssBusy=false;}SSA.plan=null;ssaReply('Nothing committed: '+e.message);}finally{SSA.busy=false;ssBusy=false;}
 }
 async function ssaSend(online=false){
- online=Boolean(online || ssDemo);
+ online=false; // Operational commands remain explicit and local; generative questions belong to the separate local analyst.
  const input=$('#ssaInput');if(!input||SSA.busy)return;const q=input.value.trim();if(!q)return;input.value='';SSA.plan=null;SSA.last=q;ssaMessage('user',q);SSA.busy=true;const epoch=SSA.epoch;
  try{
   let p;
