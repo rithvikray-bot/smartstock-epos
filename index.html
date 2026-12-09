@@ -478,6 +478,8 @@ tbody tr:hover{background:var(--sunk)}
 .hrp{cursor:pointer;outline:none}.hrp .v{fill:var(--paper);stroke:var(--blue);stroke-width:2.5;transition:r .12s}.hrp:hover .v{stroke-width:3.5}.hrp.sel .v{fill:var(--blue)}.hrp:focus-visible .v{stroke:var(--emerald);stroke-width:4}
 .hr-detail{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:14px;margin-top:12px;padding:13px 15px;background:var(--sunk);border:1px solid var(--line);border-radius:var(--r-m)}
 .hr-detail b{font-family:"Plus Jakarta Sans";font-size:17px}
+
+@media(max-width:760px){.rbv2-modal{width:100%!important;max-height:94vh;max-height:94dvh;border-radius:16px}.rbv2-modal .modal-head{padding:12px 14px}.rbv2-modal .modal-body{padding:12px;min-width:0;overflow:auto;overscroll-behavior:contain}.rbv2-modal .modal-foot{padding:8px 12px max(8px,env(safe-area-inset-bottom))}.rbv2-modal .ssa-toolbar{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.rbv2-modal .ssa-toolbar .field{min-width:0;width:100%;margin:0}.rbv2-modal select,.rbv2-modal textarea{font-size:16px;width:100%}.rbv2-modal .ssa-log{max-height:38vh!important;max-height:38dvh!important;min-height:110px!important;overflow:auto}.rbv2-modal .ssa-msg{max-width:100%;overflow-wrap:anywhere}.rbv2-modal .rbv2-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.rbv2-modal .btn{min-height:44px;white-space:normal;justify-content:center}.rbv2-modal pre{max-width:100%;overflow-wrap:anywhere}.rbv2-modal .notice{overflow-wrap:anywhere}.rbv2-modal .notice .row{gap:6px}.rbv2-modal .notice .btn{min-height:44px}}
 </style>
 <style>
 
@@ -978,12 +980,12 @@ function ssHistoryInfo(store,sku){
   values.unshift(hasReceipt?receiptDays[day]:hasImport?record.days[day]:0);dates.unshift(ssDateLabel(day));known.unshift(hasReceipt||hasImport||day>=posStart);
  }
  const completed=[];for(let i=values.length-2;i>=0&&known[i]&&completed.length<90;i--)completed.unshift(values[i]);
- return {real:true,values:values.slice(-90),completed,anchor:ssDateLabel(today),dates:dates.slice(-90),source:'Recorded sales + imported daily totals (forecast uses consecutive known days)'};
+ return {real:true,values:values.slice(-90),completed,anchor:ssDateLabel(today),dates:dates.slice(-91),source:'Recorded sales + imported daily totals (forecast uses consecutive known days)'};
 }
 const salesOf=(store,sku)=>ssHistoryInfo(store,sku).values;
 function ssForecastHistory(store,sku){const h=ssHistoryInfo(store,sku);if(!ssDemo&&!h.real)return [];const dates=(h.real?h.dates.slice(0,-1):h.dates).slice(-h.completed.length).map(d=>ssUKDay(+d));const requests=(DB.missedDemand||[]).filter(x=>x.store===store&&x.sku===sku&&Number.isFinite(x.ts)).map(x=>({day:x.demoDay||ssUKDay(x.ts),qty:x.qty}));return rbDemandWithMissed(h.completed,dates,requests);}
 function ssHistoryAnchor(store,sku){return ssReal(store,sku)?ssDateLabel(ssUKDay()):TODAY;}
-function ssHistoryDates(store,sku,n){return ssHistoryInfo(store,sku).dates.slice(-n);}
+function ssHistoryDates(store,sku,n){return n>0?ssHistoryInfo(store,sku).dates.slice(-n):[];}
 function ssEnsureCatalogue(){
  for(const it of DB.inventory){
   if(!cat(it.sku))CATALOGUE.push({sku:it.sku,name:it.name,cat:it.cat,cost:it.cost,price:it.price,pack:it.pack||12,shelf:it.shelf||180,sup:it.sup,base:0,dow:DOW_FLAT,cover:10,barcode:it.barcode});
@@ -1367,7 +1369,7 @@ function modal({title,sub,body,foot,wide}){
     ${foot?`<div class="modal-foot">${foot}</div>`:''}`;
   $('#overlay').hidden=false;
 }
-function closeModal(){ $('#overlay').hidden=true; stopCameraScan(); if(typeof SSA!=='undefined'){SSA.epoch++;SSA.plan=null;ssaStopVoice();} }
+function closeModal(){ if(typeof RBV2!=='undefined'&&$('#modal')?.classList.contains('rbv2-modal')){RBV2.epoch++;RBV2.history=[];RBV2.attachments=[];rbv2ReleasePdf();} $('#overlay').hidden=true; stopCameraScan(); if(typeof SSA!=='undefined'){SSA.epoch++;SSA.plan=null;ssaStopVoice();} }
 function toast(msg,kind='ok'){
   const el=document.createElement('div');
   el.className='toast';
@@ -4571,7 +4573,11 @@ function ssaRender(){
 }
 
 /* Retail Buddy browser-native generative analyst. */
-const RBV2={store:'',history:[],busy:false,epoch:0,profile:4,worker:null,pending:null,seq:0,attachments:[],account:null};
+const rbv2Mobile=()=>/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const RBV2={store:'',history:[],busy:false,epoch:0,profile:rbv2Mobile()?1:4,worker:null,pending:null,seq:0,attachments:[],account:null,pdfUrls:new Set()};
+function rbv2SetProfile(n){RBV2.profile=Number(n);rbv2Status(RBV2.profile<4?'On-device browser AI · first use downloads model files.':'Ollama requires a running server on this device.');}
+function rbv2ReleasePdf(){for(const url of RBV2.pdfUrls)URL.revokeObjectURL(url);RBV2.pdfUrls.clear();}
+
 const rbv2Num=x=>typeof x==='number'&&Number.isFinite(x)?Math.round(x*100)/100:null;
 function rbv2Snapshot(store){
  if(!ssReady||!['demo','real'].includes(ssMode))throw Error('Open a demo or real account first.');
@@ -4613,17 +4619,25 @@ function rbv2Snapshot(store){
 }
 function rbv2Open(store){
  if(!ssReady)return toast('Device storage is not ready.','err');
- RBV2.store=store||(S.store==='ALL'?STORES[0].id:S.store);RBV2.epoch++;RBV2.history=[];RBV2.attachments=[];RBV2.account=ssMode;RBV2.busy=!!RBV2.pending;
+ rbv2ReleasePdf();RBV2.store=store||(S.store==='ALL'?STORES[0].id:S.store);RBV2.epoch++;RBV2.history=[];RBV2.attachments=[];RBV2.account=ssMode;RBV2.busy=!!RBV2.pending;
  modal({wide:true,title:'Retail Buddy AI · Business analyst',sub:'Generative AI · read-only store analytics · no API key',body:
- '<div class="notice"><b>'+(ssDemo?'DEMO ACCOUNT · Sample store data':'REAL ACCOUNT · Your store data')+'</b><p class="tiny">'+(ssDemo?'Sample inventory, sales and forecasts are isolated from your actual account.':'Uses current device inventory and sales. Shared workspace data is available after sync.')+' · Local Ollama · No AI API key</p></div>'+
- '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="rbv2Store" onchange="rbv2Change(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===RBV2.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="field"><span>AI model</span><select id="rbv2Profile" onchange="RBV2.profile=Number(this.value)"><option value="4" '+(RBV2.profile===4?'selected':'')+'>Ollama · Qwen 3B (recommended)</option><option value="5" '+(RBV2.profile===5?'selected':'')+'>Ollama · Qwen 7B (more memory)</option><option value="1" '+(RBV2.profile===1?'selected':'')+'>Qwen 0.5B · CPU compatible</option><option value="3" '+(RBV2.profile===3?'selected':'')+'>Qwen 1.5B · CPU high memory</option><option value="0" '+(RBV2.profile===0?'selected':'')+'>Qwen 1.5B · GPU auto fallback</option><option value="2" '+(RBV2.profile===2?'selected':'')+'>Qwen 7B · GPU high memory</option></select></label><button class="btn" onclick="rbv2Connect()">Load &amp; test AI</button></div>'+
+ '<div class="notice"><b>'+(ssDemo?'DEMO ACCOUNT · Sample store data':'REAL ACCOUNT · Your store data')+'</b><p class="tiny">'+(ssDemo?'Sample inventory, sales and forecasts are isolated from your actual account.':'Uses current device inventory and sales. Shared workspace data is available after sync.')+' · '+(rbv2Mobile()?'On-device mobile AI (first use downloads model files)':'Local AI · Ollama or browser')+' · No AI API key</p></div>'+
+ '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="rbv2Store" onchange="rbv2Change(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===RBV2.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="field"><span>AI model</span><select id="rbv2Profile" onchange="rbv2SetProfile(this.value)"><option value="4" '+(RBV2.profile===4?'selected':'')+'>Ollama · Qwen 3B (desktop)</option><option value="5" '+(RBV2.profile===5?'selected':'')+'>Ollama · Qwen 7B (more memory)</option><option value="1" '+(RBV2.profile===1?'selected':'')+'>Qwen 0.5B · Mobile / CPU</option><option value="3" '+(RBV2.profile===3?'selected':'')+'>Qwen 1.5B · CPU high memory</option><option value="0" '+(RBV2.profile===0?'selected':'')+'>Qwen 1.5B · GPU auto fallback</option><option value="2" '+(RBV2.profile===2?'selected':'')+'>Qwen 7B · GPU high memory</option></select></label><button class="btn" onclick="rbv2Connect()">Load &amp; test AI</button></div>'+
  '<p class="tiny muted" id="rbv2Status">Your selected store data is connected automatically. No upload required. Load &amp; test AI to check the model.</p><div id="rbv2Log" class="ssa-log" aria-live="polite"></div>'+
  '<label class="field"><span>Ask anything about your store</span><textarea id="rbv2Input" rows="3" maxlength="1000" placeholder="Why are sales falling? Which items tie up my cash?" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();rbv2Send()}"></textarea></label>'+
- '<div id="rbv2Files" class="tiny muted" aria-live="polite"></div><input type="file" id="rbv2FileInput" accept=".csv,.tsv,.txt,.json,.pdf,.xlsx" multiple hidden onchange="rbv2Attach(this)"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="rbv2Send" onclick="rbv2Send()">Ask AI</button><button class="btn" onclick="document.getElementById(\'rbv2FileInput\').click()">＋ Upload file</button><button class="btn" onclick="rbv2AskOrder()">Next order PDF</button><button class="btn" onclick="rbv2Clear()">Clear chat</button><button class="btn" onclick="ssaOpen(\'shop\',true)">Operational copilot</button></div><p class="tiny muted">Analytical queries run against the selected store. Review calculated evidence below each response. The model can misunderstand questions; verify important decisions.</p>',
+ '<div id="rbv2Files" class="tiny muted" aria-live="polite"></div><input type="file" id="rbv2FileInput" accept=".csv,.tsv,.txt,.json,.pdf,.xlsx" multiple hidden onchange="rbv2Attach(this)"><div class="row rbv2-actions" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="rbv2Send" onclick="rbv2Send()">Ask AI</button><button class="btn" onclick="document.getElementById(\'rbv2FileInput\').click()">＋ Upload file</button><button class="btn" onclick="rbv2AskOrder()">Next order PDF</button><button class="btn" onclick="rbv2Clear()">Clear chat</button><button class="btn" onclick="ssaOpen(\'shop\',true)">Operational copilot</button></div><p class="tiny muted">'+(rbv2Mobile()?'Phone AI runs locally in the browser; speed and memory depend on the device. For real records, join the same Shared workspace as your desktop. ':'')+'Analytical queries run against the selected store. Review calculated evidence below each response. The model can misunderstand questions; verify important decisions.</p>',
  foot:'<button class="btn" data-act="close-modal">Close</button>'});
- rbv2Render();
+ $('#modal')?.classList.add('rbv2-modal');rbv2Render();
 }
-function rbv2AskOrder(){const input=$('#rbv2Input');if(input){input.value='Prepare my next order as a PDF';rbv2Send();}}
+function rbv2AskOrder(){
+ if(RBV2.busy||RBV2.pending)return;
+ try{
+  rbv2Snapshot(RBV2.store);const report=rbv2OrderReport(RBV2.store,'Next order');
+  RBV2.history.push({role:'user',content:'Prepare my next order as a PDF'});
+  RBV2.history.push({role:'assistant',content:report.rows.length?'Your calculated next-delivery purchase recommendation is ready. Review the quantities and supplier details before approving.':'There are no eligible forecast-based purchases in this order. Check missing history, existing drafts and your budget in the PDF.',report,evidence:[]});rbv2Render();
+  rbv2Status('Order report ready · '+(ssDemo?'Demo':'Real')+' · No chat model required');
+ }catch(e){rbv2Status(esc(e.message));}
+}
 function rbv2OrderRequested(q){return /\b(?:next|upcoming|recommended|suggested)\s+(?:purchase\s+|stock\s+|supplier\s+)?order\b|\b(?:pdf|download|export|report)\b.{0,60}\b(?:reorder|order|replenishment|purchase)\b|\b(?:reorder|order|replenishment|purchase)\b.{0,60}\b(?:pdf|download|export|report)\b/i.test(q);}
 function rbv2OrderReport(store,q){
  const keys=[...new Set(DB.inventory.filter(it=>it.store===store).map(it=>it.sup))];
@@ -4662,11 +4676,25 @@ async function rbv2Attach(input){
 }
 async function rbv2DownloadReport(i){
  const m=RBV2.history[i];if(!m?.report||m.report.mode!==ssMode||RBV2.account!==ssMode)return;
+ const epoch=RBV2.epoch,host=$('#rbv2Pdf'+i);if(host)host.textContent='Preparing PDF…';
  try{
   const lib=await import('/retail-buddy-files.js?v=2'),bytes=await lib.orderPdf(m.report);
-  const blob=new Blob([bytes],{type:'application/pdf'}),url=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=url;a.download='Retail-Buddy-'+m.report.mode+'-next-order-'+m.report.as_of+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
- }catch(e){rbv2Status('PDF creation failed: '+e.message);}
+  if(epoch!==RBV2.epoch)return;
+  const filename='Retail-Buddy-'+m.report.mode+'-next-order-'+m.report.as_of+'.pdf';
+  const blob=new Blob([bytes],{type:'application/pdf'}),url=URL.createObjectURL(blob);RBV2.pdfUrls.add(url);
+  const target=$('#rbv2Pdf'+i);if(!target){URL.revokeObjectURL(url);RBV2.pdfUrls.delete(url);return;}
+  target.replaceChildren();
+  const download=document.createElement('a');download.href=url;download.download=filename;download.className='btn primary sm';download.textContent='Save PDF';target.append(download);
+  const open=document.createElement('a');open.href=url;open.target='_blank';open.rel='noopener';open.className='btn sm';open.textContent='Open PDF';target.append(open);
+  if(typeof File==='function'&&typeof navigator.share==='function'){
+   const file=new File([blob],filename,{type:'application/pdf'});
+   if(!navigator.canShare||navigator.canShare({files:[file]})){
+    const share=document.createElement('button');share.className='btn sm';share.textContent='Share PDF';share.onclick=()=>navigator.share({files:[file],title:'Retail Buddy next order'}).catch(e=>{if(e.name!=='AbortError')rbv2Status('Share failed. Use Save PDF or Open PDF.');});target.append(share);
+   }
+  }
+  if(!rbv2Mobile())download.click();
+  else rbv2Status('PDF ready. Tap Save, Open or Share PDF.');
+ }catch(e){if(epoch===RBV2.epoch){rbv2Status('PDF creation failed: '+e.message);if(host)host.textContent='Try Download PDF again.';}}
 }
 function rbv2Format(value){
  const clean=String(value??'').replace(/\\(?=\r?\n)/g,'').replace(/\\([*_\-.])/g,'$1').replace(/\r\n/g,'\n');
@@ -4680,11 +4708,11 @@ function rbv2Format(value){
 }
 function rbv2Render(){
  const log=$('#rbv2Log');if(!log)return;
- log.innerHTML=RBV2.history.length?RBV2.history.map((m,i)=>'<div class="ssa-msg '+(m.role==='user'?'ssa-user':'ssa-bot')+'"><small>'+(m.role==='user'?'You':'Retail Buddy AI')+'</small><div>'+(m.role==='user'?esc(m.content).replace(/\n/g,'<br>'):rbv2Format(m.content))+'</div>'+(m.report?'<div class="notice" style="margin-top:10px"><b>Next order PDF · '+esc(m.report.mode.toUpperCase())+'</b><p>'+m.report.rows.length+' products · '+m.report.units+' units · '+money(m.report.total)+'</p><button class="btn primary sm" onclick="rbv2DownloadReport('+i+')">Download PDF</button></div>':'')+(m.evidence?.length?'<details style="margin-top:8px"><summary>Calculated evidence</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px">'+esc(JSON.stringify(m.evidence,null,2))+'</pre></details>':'')+'</div>').join(''):'<div class="ssa-msg ssa-bot"><small>Retail Buddy AI</small>Hi! How can I help you today? Ask me about your business, or just start a conversation.</div>';
+ log.innerHTML=RBV2.history.length?RBV2.history.map((m,i)=>'<div class="ssa-msg '+(m.role==='user'?'ssa-user':'ssa-bot')+'"><small>'+(m.role==='user'?'You':'Retail Buddy AI')+'</small><div>'+(m.role==='user'?esc(m.content).replace(/\n/g,'<br>'):rbv2Format(m.content))+'</div>'+(m.report?'<div class="notice" style="margin-top:10px"><b>Next order PDF · '+esc(m.report.mode.toUpperCase())+'</b><p>'+m.report.rows.length+' products · '+m.report.units+' units · '+money(m.report.total)+'</p><button class="btn primary sm" onclick="rbv2DownloadReport('+i+')">Download PDF</button><div id="rbv2Pdf'+i+'" class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"></div></div>':'')+(m.evidence?.length?'<details style="margin-top:8px"><summary>Calculated evidence</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px">'+esc(JSON.stringify(m.evidence,null,2))+'</pre></details>':'')+'</div>').join(''):'<div class="ssa-msg ssa-bot"><small>Retail Buddy AI</small>Hi! How can I help you today? Ask me about your business, or just start a conversation.</div>';
  log.scrollTop=log.scrollHeight;
 }
 function rbv2Status(t){const el=$('#rbv2Status');if(el)el.textContent=t;}
-function rbv2Change(store){RBV2.store=store;RBV2.epoch++;RBV2.history=[];RBV2.attachments=[];rbv2FilesRender();rbv2Render();}
+function rbv2Change(store){rbv2ReleasePdf();RBV2.store=store;RBV2.epoch++;RBV2.history=[];RBV2.attachments=[];rbv2FilesRender();rbv2Render();}
 function rbv2Clear(){rbv2Change(RBV2.store);}
 async function rbv2OllamaCheck(profile){
  const model=profile===5?'qwen2.5:7b':'qwen2.5:3b';
@@ -4725,7 +4753,7 @@ function rbv2Request(action,payload){
  if(RBV2.pending)return Promise.reject(Error('An AI operation is already running.'));
  if(payload.profile<4&&typeof WebAssembly==='undefined')return Promise.reject(Error('This browser does not support WebAssembly. Use an up-to-date browser.'));
  if(!RBV2.worker){
-  RBV2.worker=new Worker('/retail-ai-worker.js?v=local-ml-6',{type:'module'});
+  RBV2.worker=new Worker('/retail-ai-worker.js?v=mobile-ml-7',{type:'module'});
   RBV2.worker.onmessage=e=>{const p=RBV2.pending,m=e.data;if(!p||m.id!==p.id)return;if(m.type==='progress'){rbv2Status(m.data);return;}if(m.type==='ollama'){rbv2OllamaBridge(m);return;}RBV2.pending=null;clearTimeout(p.timer);m.type==='done'?p.resolve(m.data):p.reject(Error(m.data));};
   RBV2.worker.onerror=e=>{const p=RBV2.pending;RBV2.worker.terminate();RBV2.worker=null;RBV2.pending=null;if(p){clearTimeout(p.timer);p.reject(Error(e.message||'Browser AI worker failed to start.'));}};
  }

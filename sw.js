@@ -1,5 +1,5 @@
 /* Offline app shell. All checkout code and styles are embedded in index.html. */
-const CACHE='smartstock-shell-v40';
+const CACHE='smartstock-shell-v41';
 const HOME=new URL('./',self.registration.scope).href;
 const assets=['','manifest.webmanifest','icon-192.png','icon-512.png','zxing.min.js','zxing-LICENSE.txt'].map(p=>new URL(p,HOME).href);
 self.addEventListener('install',event=>event.waitUntil((async()=>{
@@ -38,6 +38,7 @@ self.addEventListener('fetch',event=>{
    finally{clearTimeout(timer);}
   })());return;
  }
+ if(/^\/(?:retail-ai-worker\.js|retail-buddy-files\.js|retail-excel\.js|retail-pdfjs\/pdf(?:\.worker)?\.mjs)$/.test(url.pathname)){event.respondWith((async()=>{const cache=await caches.open(CACHE);const saved=await cache.match(req);if(saved)return saved;const res=await fetch(req);if(res.ok&&/javascript|ecmascript/i.test(res.headers.get('content-type')||''))await cache.put(req,res.clone());return res;})());return;}
  if(assets.includes(url.href)&&url.href!==HOME)event.respondWith((async()=>{
   const cache=await caches.open(CACHE);return (await cache.match(url.href))||fetch(req);
  })());
