@@ -21,3 +21,5 @@ for(const n of [192,512])fs.writeFileSync('public/icon-'+n+'.png',icon(n));
 const zxingRoot=require('node:path').dirname(require.resolve('@zxing/library/package.json'));
 fs.copyFileSync(zxingRoot+'/umd/index.min.js','public/zxing.min.js');
 fs.copyFileSync(zxingRoot+'/LICENSE','public/zxing-LICENSE.txt');
+
+require('esbuild').buildSync({entryPoints:['retail-ai-worker.mjs'],bundle:true,platform:'browser',format:'esm',target:'es2022',outfile:'public/retail-ai-worker.js',logLevel:'warning'});
