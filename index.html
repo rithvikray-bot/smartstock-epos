@@ -4560,7 +4560,21 @@ function rbv2Open(store){
  foot:'<button class="btn" data-act="close-modal">Close</button>'});
  rbv2Render();
 }
-function rbv2Render(){const log=$('#rbv2Log');if(!log)return;log.innerHTML=RBV2.history.map(m=>'<div class="ssa-msg '+(m.role==='user'?'ssa-user':'ssa-bot')+'"><small>'+(m.role==='user'?'You':'Retail Buddy AI')+'</small><div>'+esc(m.content).replace(/\n/g,'<br>')+'</div>'+(m.evidence?'<details style="margin-top:8px"><summary>Calculated evidence</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px">'+esc(JSON.stringify(m.evidence,null,2))+'</pre></details>':'')+'</div>').join('');log.scrollTop=log.scrollHeight;}
+function rbv2Format(value){
+ const clean=String(value??'').replace(/\\(?=\r?\n)/g,'').replace(/\\([*_\-])/g,'$1').replace(/\r\n/g,'\n');
+ const safe=esc(clean);
+ return safe.split('\n').map(line=>{
+  const formatted=line.replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/(?:^|\s)\*([^*\n]+)\*(?=\s|$|[.,!?])/g,(m,t)=>m.startsWith(' ')?' <em>'+t+'</em>':'<em>'+t+'</em>');
+  if(/^#{1,4}\s/.test(formatted))return '<div style="font-weight:700;margin:9px 0 4px">'+formatted.replace(/^#{1,4}\s+/,'')+'</div>';
+  if(/^\s*[-*]\s+/.test(formatted))return '<div style="padding-left:12px;margin:3px 0">• '+formatted.replace(/^\s*[-*]\s+/,'')+'</div>';
+  return formatted?'<div>'+formatted+'</div>':'<div style="height:8px"></div>';
+ }).join('');
+}
+function rbv2Render(){
+ const log=$('#rbv2Log');if(!log)return;
+ log.innerHTML=RBV2.history.length?RBV2.history.map(m=>'<div class="ssa-msg '+(m.role==='user'?'ssa-user':'ssa-bot')+'"><small>'+(m.role==='user'?'You':'Retail Buddy AI')+'</small><div>'+(m.role==='user'?esc(m.content).replace(/\n/g,'<br>'):rbv2Format(m.content))+'</div>'+(m.evidence?.length?'<details style="margin-top:8px"><summary>Calculated evidence</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px">'+esc(JSON.stringify(m.evidence,null,2))+'</pre></details>':'')+'</div>').join(''):'<div class="ssa-msg ssa-bot"><small>Retail Buddy AI</small>Hi! How can I help you today? Ask me about your business, or just start a conversation.</div>';
+ log.scrollTop=log.scrollHeight;
+}
 function rbv2Status(t){const el=$('#rbv2Status');if(el)el.textContent=t;}
 function rbv2Change(store){RBV2.store=store;RBV2.epoch++;RBV2.history=[];rbv2Render();}
 function rbv2Clear(){rbv2Change(RBV2.store);}
@@ -4590,7 +4604,7 @@ async function rbv2OllamaBridge(m){
  if(!worker||!pending||pending.id!==m.id||!['qwen2.5:3b','qwen2.5:7b'].includes(d.model)||!Array.isArray(d.messages))return;
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),180000);
  try{
-  const response=await fetch('http://127.0.0.1:11434/api/chat',{targetAddressSpace:'loopback',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:d.model,messages:d.messages,stream:false,keep_alive:'10m',...(d.json?{format:'json'}:{}),options:{temperature:0.1,num_ctx:8192,num_predict:Math.min(700,Math.max(32,Number(d.max)||650))}}),credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
+  const response=await fetch('http://127.0.0.1:11434/api/chat',{targetAddressSpace:'loopback',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:d.model,messages:d.messages,stream:false,keep_alive:'10m',...(d.json?{format:'json'}:{}),options:{temperature:d.json?0.1:0.45,num_ctx:8192,num_predict:Math.min(700,Math.max(32,Number(d.max)||650))}}),credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
   if(!response.ok)throw Error('Ollama HTTP '+response.status+(response.status===404?' — pull the selected model first.':response.status===403?' — allow this website in OLLAMA_ORIGINS and restart Ollama.':''));
   const data=await response.json();if(typeof data.message?.content!=='string'||!data.message.content.trim())throw Error('Ollama returned no answer.');
   if(RBV2.worker===worker&&RBV2.pending===pending)worker.postMessage({action:'ollama-result',id:m.id,requestId:d.requestId,content:data.message.content});
@@ -4603,7 +4617,7 @@ function rbv2Request(action,payload){
  if(RBV2.pending)return Promise.reject(Error('An AI operation is already running.'));
  if(payload.profile<4&&typeof WebAssembly==='undefined')return Promise.reject(Error('This browser does not support WebAssembly. Use an up-to-date browser.'));
  if(!RBV2.worker){
-  RBV2.worker=new Worker('/retail-ai-worker.js?v=ollama-1',{type:'module'});
+  RBV2.worker=new Worker('/retail-ai-worker.js?v=ollama-chat-2',{type:'module'});
   RBV2.worker.onmessage=e=>{const p=RBV2.pending,m=e.data;if(!p||m.id!==p.id)return;if(m.type==='progress'){rbv2Status(m.data);return;}if(m.type==='ollama'){rbv2OllamaBridge(m);return;}RBV2.pending=null;clearTimeout(p.timer);m.type==='done'?p.resolve(m.data):p.reject(Error(m.data));};
   RBV2.worker.onerror=e=>{const p=RBV2.pending;RBV2.worker.terminate();RBV2.worker=null;RBV2.pending=null;if(p){clearTimeout(p.timer);p.reject(Error(e.message||'Browser AI worker failed to start.'));}};
  }
@@ -4619,8 +4633,8 @@ async function rbv2Connect(){
 }
 async function rbv2Send(){
  const input=$('#rbv2Input');if(!input||RBV2.pending||RBV2.busy)return;const question=input.value.trim();if(!question)return;
- const profile=RBV2.profile;RBV2.busy=true;const epoch=RBV2.epoch,history=RBV2.history.slice(-4).map(({role,content})=>({role,content}));RBV2.history.push({role:'user',content:question});input.value='';rbv2Render();$('#rbv2Send').disabled=true;
- try{if(profile>=4)await rbv2OllamaCheck(profile);if(epoch!==RBV2.epoch)return;rbv2Status(profile>=4?'Preparing store analytics and Ollama…':'Preparing store analytics and browser model…');const r=await rbv2Request('chat',{...rbv2Snapshot(RBV2.store),profile,question,history});if(epoch!==RBV2.epoch||!$('#rbv2Log'))return;RBV2.history.push({role:'assistant',content:String(r.answer),evidence:r.evidence});rbv2Render();rbv2Status('Ready · '+r.model+' · '+r.evidence.length+' calculated queries');}
+ const profile=RBV2.profile;RBV2.busy=true;const epoch=RBV2.epoch,history=RBV2.history.slice(-8).map(({role,content})=>({role,content}));RBV2.history.push({role:'user',content:question});input.value='';rbv2Render();$('#rbv2Send').disabled=true;
+ try{if(profile>=4)await rbv2OllamaCheck(profile);if(epoch!==RBV2.epoch)return;rbv2Status(profile>=4?'Preparing store analytics and Ollama…':'Preparing store analytics and browser model…');const r=await rbv2Request('chat',{...rbv2Snapshot(RBV2.store),profile,question,history});if(epoch!==RBV2.epoch||!$('#rbv2Log'))return;RBV2.history.push({role:'assistant',content:String(r.answer),evidence:r.evidence});rbv2Render();rbv2Status('Ready · '+r.model+(r.evidence.length?' · Store evidence available':''));}
  catch(e){if(epoch===RBV2.epoch)rbv2Status('AI could not answer: '+e.message);}
  finally{RBV2.busy=false;const b=$('#rbv2Send');if(b)b.disabled=false;}
 }
