@@ -1,11 +1,17 @@
 import {CreateMLCEngine,prebuiltAppConfig} from '@mlc-ai/web-llm';
-let engine, model, loadedProfile, cpu;
+let engine, model, loadedProfile, cpu, ollama, activeId, requestSeq=0;
+const ollamaPending=new Map();
 const send=(id,type,data)=>self.postMessage({id,type,data});
 async function load(id,profile){
- if((engine||cpu)&&loadedProfile===profile)return;
+ if((engine||cpu||ollama)&&loadedProfile===profile)return;
+ ollama=null;
  if(engine){await engine.unload().catch(()=>{});engine=null;}
  if(cpu){await cpu.dispose().catch(()=>{});cpu=null;}
  loadedProfile=null;
+ if(profile===4||profile===5){
+  ollama=profile===5?'qwen2.5:7b':'qwen2.5:3b';model='Ollama · '+ollama;loadedProfile=profile;
+  send(id,'progress','Using local Ollama. Allow local network access if your browser asks.');return;
+ }
  if(profile===0||profile===2){
   try{
    if(!navigator.gpu)throw Error('No WebGPU adapter');
@@ -63,6 +69,14 @@ function query(tables,q){
  const limit=Math.max(1,Math.min(12,Number(q.limit)||8));return {matched_rows:data.length,rows:data.slice(0,limit)};
 }
 async function completion(messages,json=false,max=650){
+ if(ollama){
+  const requestId=++requestSeq;
+  return new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>{ollamaPending.delete(requestId);reject(Error('Local Ollama response timed out.'));},190000);
+   ollamaPending.set(requestId,{resolve,reject,timer});
+   send(activeId,'ollama',{requestId,model:ollama,messages,json,max});
+  });
+ }
  if(cpu){
   const result=await cpu(messages,{max_new_tokens:Math.min(max,420),do_sample:false,return_full_text:false});
   const generated=result[0]?.generated_text;
@@ -87,7 +101,12 @@ function overview(tables,question,history){
  return {note:'Calculated overview of available store snapshot; not a complete answer to arbitrary filtered questions.',products:inv.length,stock_units:total(inv,'stock'),stock_value:total(inv,'stock_value'),recommended_order_cost:total(inv,'order_cost'),out_of_stock:inv.filter(x=>x.stock<=0).length,latest_recorded_receipt_days:latest,related_products:related,largest_stock_value:top.map(({name,stock,stock_value})=>({name,stock,stock_value})),priority_orders:urgent.map(({name,stock,recommended_units,order_cost,days_cover,manual_threshold})=>({name,stock,recommended_units,order_cost,days_cover,manual_threshold}))};
 }
 self.onmessage=async e=>{
- const {id,action,payload}=e.data;
+ const {id,action,payload,requestId,content,error}=e.data;
+ if(action==='ollama-result'){
+  const p=ollamaPending.get(requestId);if(!p||id!==activeId)return;
+  ollamaPending.delete(requestId);clearTimeout(p.timer);error?p.reject(Error(error)):p.resolve(content);return;
+ }
+ activeId=id;
  try{
   await load(id,payload.profile);
   if(action==='load'){const sample=await completion([{role:'user',content:'Say hello in one short sentence.'}],false,32);send(id,'done',{model,sample});return;}
@@ -100,7 +119,7 @@ self.onmessage=async e=>{
    const raw=await completion([{role:'system',content:planner},{role:'user',content:JSON.stringify({schema,meta,history:recent,question:question.slice(0,1000)})}],true,500);
    const parsed=parsePlan(raw);if(!Array.isArray(parsed.queries)||parsed.queries.length>2)throw Error('Invalid plan');
    for(const q of parsed.queries){try{evidence.push({query:q,result:query(tables,q)});}catch(err){evidence.push({query:q,error:String(err.message).slice(0,160)});}}
-  }catch(err){evidence.push({note:'The model could not produce a valid custom query. No custom result is available.'});}
+  }catch(err){if(ollama&&/Ollama|local network/i.test(String(err.message)))throw err;evidence.push({note:'The model could not produce a valid custom query. No custom result is available.'});}
   if(!evidence.some(x=>x.result))evidence.push({overview:overview(tables,question,recent)});
   send(id,'progress','Writing an answer from calculated evidence…');
   const packed=JSON.stringify(evidence);if(packed.length>14000)throw Error('Analysis result too large; ask for a smaller range.');
