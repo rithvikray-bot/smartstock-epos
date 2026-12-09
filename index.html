@@ -4623,7 +4623,7 @@ function rbv2Request(action,payload){
  if(RBV2.pending)return Promise.reject(Error('An AI operation is already running.'));
  if(payload.profile<4&&typeof WebAssembly==='undefined')return Promise.reject(Error('This browser does not support WebAssembly. Use an up-to-date browser.'));
  if(!RBV2.worker){
-  RBV2.worker=new Worker('/retail-ai-worker.js?v=store-grounded-3',{type:'module'});
+  RBV2.worker=new Worker('/retail-ai-worker.js?v=store-grounded-4',{type:'module'});
   RBV2.worker.onmessage=e=>{const p=RBV2.pending,m=e.data;if(!p||m.id!==p.id)return;if(m.type==='progress'){rbv2Status(m.data);return;}if(m.type==='ollama'){rbv2OllamaBridge(m);return;}RBV2.pending=null;clearTimeout(p.timer);m.type==='done'?p.resolve(m.data):p.reject(Error(m.data));};
   RBV2.worker.onerror=e=>{const p=RBV2.pending;RBV2.worker.terminate();RBV2.worker=null;RBV2.pending=null;if(p){clearTimeout(p.timer);p.reject(Error(e.message||'Browser AI worker failed to start.'));}};
  }
