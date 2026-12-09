@@ -4516,61 +4516,71 @@ function ssaRender(){
  }
 }
 
-/* Retail Buddy V2: private local generative analyst, separate from transactional commands. */
-const RBV2={store:'',history:[],busy:false,epoch:0,key:''};
-const rbv2CSV=rows=>rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n');
+/* Retail Buddy browser-native generative analyst. */
+const RBV2={store:'',history:[],busy:false,epoch:0,profile:1,worker:null,pending:null,seq:0};
+const rbv2Num=x=>typeof x==='number'&&Number.isFinite(x)?Math.round(x*100)/100:null;
 function rbv2Snapshot(store){
- const inventory=[['sku','name','stock','lead_days','review_days','pack_size','unit_cost','moq','on_order','on_order_eta','expiry_date','expiry_units']];
- const sales=[['date','sku','units','revenue']];
+ const inventory=[],daily=[],receipts=[],product_sales=[],inbound=[],forecast_daily=[];
  const items=DB.inventory.filter(i=>i.store===store);
- if(!items.length)throw Error('No products in this store.');
  for(const it of items){
-  const h=ssHistoryInfo(store,it.sku);
-  const plan=ssDeliveryPlan(it),p=cat(it.sku),sup=supplier(it.sup);
-  const anchor=h.real?ssUKDay():ssUKDay(+h.anchor);
-  const inbound=inboundLines(store,it.sku).filter(x=>Number.isFinite(+x.eta)&&ssUKDay(+x.eta)>=anchor).sort((a,b)=>a.eta-b.eta);
-  const eta=inbound.length?ssUKDay(+inbound[0].eta):'';
-  const qty=inbound.filter(x=>ssUKDay(+x.eta)===eta).reduce((a,x)=>a+x.qty,0);
-  const lead=Math.max(0,Math.min(30,Math.ceil(plan.lead)));
-  const review=Math.max(1,Math.min(60,Math.ceil(plan.cfg.length?plan.days:Math.min(p?coverOf(p):plan.days,CFG.reviewPeriodCap))));
-  inventory.push([it.sku,it.name,it.stock,lead,review,it.pack||p?.pack||1,it.cost,sup?.moq||0,qty,eta,'',0]);
-  if(!h.real&&!ssDemo)continue;
-  const dates=(h.real?h.dates.slice(0,-1):h.dates).slice(-h.completed.length);
-  if(h.completed.length)h.completed.forEach((v,i)=>sales.push([ssUKDay(+dates[i]),it.sku,v,'']));
+  const h=ssHistoryInfo(store,it.sku),rec=recommend(it),sp=supplier(it.sup),forecastAllowed=(ssDemo||h.real)&&!rec.manual;
+  const f=forecastAllowed?forecast(store,it.sku,14):null;
+  const num=rbv2Num;
+  inventory.push({sku:it.sku,name:it.name,category:it.cat,supplier:sp?.name||it.sup,stock:it.stock,unit_cost:num(it.cost),selling_price:num(it.price),stock_value:num(it.stock*it.cost),reorder_point:it.reorder,recommended_units:forecastAllowed||rec.manual?rec.qty:null,order_cost:forecastAllowed||rec.manual?num(rec.qty*it.cost):null,forecast_daily_units:forecastAllowed?num(rec.dailyDemand):null,forecast_14d_units:f?.ok?num(f.total):null,days_cover:forecastAllowed&&rec.dailyDemand>0?num(it.stock/rec.dailyDemand):null,lead_days:rec.lead,history_days:h.completed.length,forecast_model:forecastAllowed?rec.model||'Retail Buddy model':null,wape:forecastAllowed?num(rec.wape):null,status:statusOf(it),recommendation_status:rec.status,manual_threshold:!!rec.manual,history_source:h.real?'recorded':ssDemo?'synthetic demo':'unavailable',pack_size:it.pack||cat(it.sku)?.pack||1,incoming_units:onOrderUnits(store,it.sku),waste_note:rec.wasteNote||null});
+  if(h.real||ssDemo){
+   const dates=(h.real?h.dates.slice(0,-1):h.dates).slice(-h.completed.length);
+   h.completed.forEach((v,i)=>daily.push({date:ssUKDay(+dates[i]),sku:it.sku,name:it.name,category:it.cat,units:v,source:h.real?'recorded':'synthetic demo'}));
+  }
+  if(f?.ok)for(const row of f.daily)forecast_daily.push({date:ssUKDay(+row.date),sku:it.sku,name:it.name,category:it.cat,predicted_units:num(row.units)});
+  for(const x of inboundLines(store,it.sku))if(Number.isFinite(+x.eta))inbound.push({sku:it.sku,name:it.name,eta:ssUKDay(+x.eta),units:x.qty,supplier:sp?.name||it.sup});
  }
- if(sales.length===1)throw Error('No completed sales history available. Import real daily sales or switch to the demo workspace.');
- return {sales:rbv2CSV(sales),inventory:rbv2CSV(inventory),events:'',missing_zero:false,source:ssDemo?'Retail Buddy demo workspace (may contain recorded demo receipts)':'Retail Buddy recorded completed days; current inventory; GBP'};
+ const byDay=new Map(),byProduct=new Map();
+ for(const r of E.sales.filter(r=>r.store===store&&!r.voided)){
+  const day=ssUKDay(r.ts),d=byDay.get(day)||{date:day,transactions:0,units:0,revenue:0,gross_profit:0};
+  d.transactions++;d.units+=r.lines.reduce((a,l)=>a+l.qty,0);d.revenue+=r.total;d.gross_profit+=saleProfit(r);byDay.set(day,d);
+  for(const l of r.lines){const k=day+'|'+l.sku,p=byProduct.get(k)||{date:day,sku:l.sku,name:l.name,units:0,line_revenue_before_basket_discount:0};p.units+=l.qty;p.line_revenue_before_basket_discount+=l.total;byProduct.set(k,p);}
+ }
+ for(const x of byDay.values())receipts.push({...x,revenue:rbv2Num(x.revenue),gross_profit:rbv2Num(x.gross_profit)});
+ for(const x of byProduct.values())product_sales.push({...x,line_revenue_before_basket_discount:rbv2Num(x.line_revenue_before_basket_discount)});
+ const c=DB.demandContext?.[store]||{},fresh=!!c.fetched&&Date.now()-c.fetched<86400000;
+ const context=Object.entries(fresh?c.weather||{}:{}).map(([date,w])=>({date,max_temperature_c:rbv2Num(w.max),rain_mm:rbv2Num(w.rain),event:(c.events||[]).includes(date)}));
+ for(const date of c.events||[])if(!context.some(x=>x.date===date))context.push({date,max_temperature_c:null,rain_mm:null,event:true});
+ const tables={inventory,daily,receipts,product_sales,inbound,forecast_daily,context};
+ return {tables,meta:{store:storeOf(store)?.name||store,as_of:ssUKDay(),currency:'GBP',demo:!!ssDemo,notes:'daily=completed known unit history; may include synthetic demo only in demo mode. receipts=recorded nonvoid POS receipts only, actual basket discounts; missing dates not necessarily zero. product_sales=receipt lines before basket discount. forecast_daily=existing forecast screen estimate. inventory recommendations use current replenishment model, context and accepted waste actions; manual threshold is not a forecast. wape is model backtest value if available. context=stored event dates and fresh weather only, not live search. No expiry lots or competitor trends in this snapshot.'}};
 }
 function rbv2Open(store){
  if(!ssReady)return toast('Device storage is not ready.','err');
- RBV2.store=store||(S.store==='ALL'?STORES[0].id:S.store);RBV2.epoch++;RBV2.history=[];RBV2.busy=false;
- modal({wide:true,title:'Retail Buddy AI · Local analyst',sub:'Natural language · real data analysis · no paid model API',body:
- '<div class="notice"><b>Private local AI</b><p>Start the Retail Buddy V2 companion on this computer, approve this website origin, and paste its temporary pairing code. Store records are sent directly to your own computer, not to the AI Gateway. Read-only analysis; no stock changes.</p><p class="tiny">Website origin: '+esc(location.origin)+'</p></div>'+
- '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="rbv2Store" onchange="rbv2Change(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===RBV2.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="field"><span>Local pairing code</span><input type="password" autocomplete="off" id="rbv2Key" placeholder="From companion window"></label><button class="btn" onclick="rbv2Connect()">Connect local AI</button></div>'+
- '<p class="tiny muted" id="rbv2Status">Not connected. Chrome or Edge may request loopback network permission.</p><div id="rbv2Log" class="ssa-log" aria-live="polite"></div>'+
- '<label class="field"><span>Ask anything about this store</span><textarea id="rbv2Input" rows="3" maxlength="3000" placeholder="Why is stock value increasing? Compare demand and suggest a budget." onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();rbv2Send()}"></textarea></label>'+
- '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="rbv2Send" onclick="rbv2Send()">Ask AI</button><button class="btn" onclick="rbv2Clear()">Clear chat</button><button class="btn" onclick="ssaOpen(\'shop\',true)">Back to operational copilot</button></div><p class="tiny muted">Uses completed sales days only, current stock and first known inbound delivery. Revenue, expiry lots, live weather and sports feeds are not yet mapped. Forecasts may differ from the existing operational forecast.</p>',
+ RBV2.store=store||(S.store==='ALL'?STORES[0].id:S.store);RBV2.epoch++;RBV2.history=[];RBV2.busy=!!RBV2.pending;
+ modal({wide:true,title:'Retail Buddy AI · Business analyst',sub:'Generative AI · read-only store analytics · no API key',body:
+ '<div class="notice"><b>AI runs directly in your browser</b><p>No companion program, account or paid AI API. First use downloads an open-weight model (roughly 1 GB or more). Chrome or Edge with WebGPU and sufficient graphics memory is required. Store data is analysed by the browser model.</p></div>'+
+ '<div class="ssa-toolbar"><label class="field"><span>Store</span><select id="rbv2Store" onchange="rbv2Change(this.value)">'+STORES.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===RBV2.store?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><label class="field"><span>AI model</span><select id="rbv2Profile" onchange="RBV2.profile=Number(this.value)"><option value="1" '+(RBV2.profile===1?'selected':'')+'>Qwen 1.5B · standard</option><option value="0" '+(RBV2.profile===0?'selected':'')+'>Qwen 7B · high memory</option></select></label><button class="btn" onclick="rbv2Connect()">Load AI model</button></div>'+
+ '<p class="tiny muted" id="rbv2Status">Ask a question to load the model automatically.</p><div id="rbv2Log" class="ssa-log" aria-live="polite"></div>'+
+ '<label class="field"><span>Ask anything about your store</span><textarea id="rbv2Input" rows="3" maxlength="1000" placeholder="Why are sales falling? Which items tie up my cash?" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();rbv2Send()}"></textarea></label>'+
+ '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="rbv2Send" onclick="rbv2Send()">Ask AI</button><button class="btn" onclick="rbv2Clear()">Clear chat</button><button class="btn" onclick="ssaOpen(\'shop\',true)">Operational copilot</button></div><p class="tiny muted">Analytical queries run against the selected store. Review calculated evidence below each response. The model can misunderstand questions; verify important decisions.</p>',
  foot:'<button class="btn" data-act="close-modal">Close</button>'});
- if(RBV2.key)$('#rbv2Key').value=RBV2.key;
  rbv2Render();
 }
-function rbv2Render(){const log=$('#rbv2Log');if(!log)return;log.innerHTML=RBV2.history.map(m=>'<div class="ssa-msg '+(m.role==='user'?'ssa-user':'ssa-bot')+'"><small>'+(m.role==='user'?'You':'Retail Buddy AI')+'</small><div>'+esc(m.content).replace(/\n/g,'<br>')+'</div></div>').join('');log.scrollTop=log.scrollHeight;}
+function rbv2Render(){const log=$('#rbv2Log');if(!log)return;log.innerHTML=RBV2.history.map(m=>'<div class="ssa-msg '+(m.role==='user'?'ssa-user':'ssa-bot')+'"><small>'+(m.role==='user'?'You':'Retail Buddy AI')+'</small><div>'+esc(m.content).replace(/\n/g,'<br>')+'</div>'+(m.evidence?'<details style="margin-top:8px"><summary>Calculated evidence</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px">'+esc(JSON.stringify(m.evidence,null,2))+'</pre></details>':'')+'</div>').join('');log.scrollTop=log.scrollHeight;}
 function rbv2Status(t){const el=$('#rbv2Status');if(el)el.textContent=t;}
-function rbv2Change(store){RBV2.store=store;RBV2.epoch++;RBV2.history=[];RBV2.busy=false;rbv2Render();const b=$('#rbv2Send');if(b)b.disabled=false;}
+function rbv2Change(store){RBV2.store=store;RBV2.epoch++;RBV2.history=[];rbv2Render();}
 function rbv2Clear(){rbv2Change(RBV2.store);}
-async function rbv2Request(path,body){
- const code=$('#rbv2Key')?.value.trim()||RBV2.key;
- if(!code)throw Error('Enter the companion pairing code first.');
- const r=await fetch('http://127.0.0.1:8766'+path,{method:'POST',cache:'no-store',credentials:'omit',targetAddressSpace:'loopback',headers:{'Content-Type':'application/json','Authorization':'Bearer '+code},body:JSON.stringify(body),signal:AbortSignal.timeout(600000)});
- const j=await r.json();if(!r.ok)throw Error(j.error||'Local AI error');RBV2.key=code;return j;
+function rbv2Request(action,payload){
+ if(RBV2.pending)return Promise.reject(Error('An AI operation is already running.'));
+ if(!navigator.gpu)return Promise.reject(Error('WebGPU unavailable. Use a supported Chrome or Edge browser with graphics acceleration.'));
+ if(!RBV2.worker){
+  RBV2.worker=new Worker('/retail-ai-worker.js',{type:'module'});
+  RBV2.worker.onmessage=e=>{const p=RBV2.pending,m=e.data;if(!p||m.id!==p.id)return;if(m.type==='progress'){rbv2Status(m.data);return;}RBV2.pending=null;clearTimeout(p.timer);m.type==='done'?p.resolve(m.data):p.reject(Error(m.data));};
+  RBV2.worker.onerror=e=>{const p=RBV2.pending;RBV2.worker.terminate();RBV2.worker=null;RBV2.pending=null;if(p){clearTimeout(p.timer);p.reject(Error(e.message||'Browser AI worker failed to start.'));}};
+ }
+ return new Promise((resolve,reject)=>{const id=++RBV2.seq;const timer=setTimeout(()=>{RBV2.worker?.terminate();RBV2.worker=null;RBV2.pending=null;reject(Error('Model operation timed out. Retry or select the smaller model.'));},900000);RBV2.pending={id,resolve,reject,timer};RBV2.worker.postMessage({id,action,payload});});
 }
-async function rbv2Connect(){try{rbv2Status('Checking local companion…');const r=await rbv2Request('/health',{});rbv2Status(r.ai.ready?'Connected · '+r.ai.model+' · local inference':'Companion connected; start Ollama and install '+r.ai.model);}catch(e){rbv2Status('Connection failed: '+e.message+'. Check companion, pairing code and loopback permission.');}}
+async function rbv2Connect(){try{rbv2Status('Loading browser AI…');const r=await rbv2Request('load',{profile:RBV2.profile});rbv2Status('Ready · '+r.model);}catch(e){rbv2Status(e.message);}}
 async function rbv2Send(){
- const input=$('#rbv2Input');if(!input||RBV2.busy)return;const question=input.value.trim();if(!question)return;
- const epoch=RBV2.epoch;const history=RBV2.history.slice(-8);RBV2.history.push({role:'user',content:question});input.value='';rbv2Render();RBV2.busy=true;$('#rbv2Send').disabled=true;
- try{rbv2Status('Analysing current store snapshot locally…');const r=await rbv2Request('/chat',{...rbv2Snapshot(RBV2.store),question,history});if(epoch!==RBV2.epoch||!$('#rbv2Log'))return;RBV2.history.push({role:'assistant',content:String(r.answer)});rbv2Render();rbv2Status('Local '+r.model+' · '+(r.evidence||[]).length+' analytical operations · data through '+r.as_of);}
+ const input=$('#rbv2Input');if(!input||RBV2.pending)return;const question=input.value.trim();if(!question)return;
+ const epoch=RBV2.epoch,history=RBV2.history.slice(-4).map(({role,content})=>({role,content}));RBV2.history.push({role:'user',content:question});input.value='';rbv2Render();$('#rbv2Send').disabled=true;
+ try{rbv2Status('Preparing store analytics and browser model…');const r=await rbv2Request('chat',{...rbv2Snapshot(RBV2.store),profile:RBV2.profile,question,history});if(epoch!==RBV2.epoch||!$('#rbv2Log'))return;RBV2.history.push({role:'assistant',content:String(r.answer),evidence:r.evidence});rbv2Render();rbv2Status('Ready · '+r.model+' · '+r.evidence.length+' calculated queries');}
  catch(e){if(epoch===RBV2.epoch)rbv2Status('AI could not answer: '+e.message);}
- finally{if(epoch===RBV2.epoch){RBV2.busy=false;const b=$('#rbv2Send');if(b)b.disabled=false;}}
+ finally{const b=$('#rbv2Send');if(b)b.disabled=false;}
 }
 
 function ssaCancel(){SSA.plan=null;ssaRender();}
