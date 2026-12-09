@@ -983,7 +983,7 @@ function ssHistoryInfo(store,sku){
  return {real:true,values:values.slice(-90),completed,anchor:ssDateLabel(today),dates:dates.slice(-91),source:'Recorded sales + imported daily totals (forecast uses consecutive known days)'};
 }
 const salesOf=(store,sku)=>ssHistoryInfo(store,sku).values;
-function ssForecastHistory(store,sku){const h=ssHistoryInfo(store,sku);if(!ssDemo&&!h.real)return [];const dates=(h.real?h.dates.slice(0,-1):h.dates).slice(-h.completed.length).map(d=>ssUKDay(+d));const requests=(DB.missedDemand||[]).filter(x=>x.store===store&&x.sku===sku&&Number.isFinite(x.ts)).map(x=>({day:x.demoDay||ssUKDay(x.ts),qty:x.qty}));return rbDemandWithMissed(h.completed,dates,requests);}
+function ssForecastHistory(store,sku){const h=ssHistoryInfo(store,sku);if(!ssDemo&&!h.real)return [];const dates=(h.real?h.dates.slice(0,-1):h.dates).slice(-h.completed.length).map(d=>ssUKDay(+d));const requests=(DB.missedDemand||[]).filter(x=>x.store===store&&x.sku===sku&&Number.isFinite(x.ts)).map(x=>({day:x.demoDay||ssUKDay(x.ts),qty:x.qty}));const demand=rbDemandWithMissed(h.completed,dates,requests);return demand.every(Number.isFinite)?demand.map(v=>Math.max(0,v)):[];}
 function ssHistoryAnchor(store,sku){return ssReal(store,sku)?ssDateLabel(ssUKDay()):TODAY;}
 function ssHistoryDates(store,sku,n){return n>0?ssHistoryInfo(store,sku).dates.slice(-n):[];}
 function ssEnsureCatalogue(){
@@ -1094,7 +1094,7 @@ function rbDemand(hist){
  const m=ssAdaptive(hist,7);
  return {name:m.name,units:avg(m.daily),wape:m.wape===null?null:m.wape/100};
 }
-function rbForecastAnchor(store,sku){const h=ssHistoryInfo(store,sku);return h.real?h.anchor:addDays(h.anchor,1);}
+function rbForecastAnchor(store,sku){const h=ssHistoryInfo(store,sku);return h.real?h.anchor:!ssDemo?ssDateLabel(ssUKDay()):addDays(h.anchor,1);}
 function forecast(store,sku,horizon){
  const info=ssHistoryInfo(store,sku),hist=ssForecastHistory(store,sku),anchor=rbForecastAnchor(store,sku),it=DB.inventory.find(x=>x.store===store&&x.sku===sku);
  if(hist.length<14||!it)return {ok:false,reason:'Not enough completed sales history to forecast.',daily:[],total:0};
@@ -1695,7 +1695,7 @@ function pageForecasting(){
       <div class="stat-line"><span class="muted">Weighted-average baseline WAPE</span><b>${f.model.baselineWape===null?'Not available':f.model.baselineWape.toFixed(1)+'%'}</b></div>
       <div class="stat-line"><span class="muted">Historical mean absolute error</span><b>${f.model.mae===null?'Not available':f.model.mae.toFixed(1)+' units/day'}</b></div>
       <div class="stat-line"><span class="muted">ML eligibility</span><b>${f.model.mlEligible?(f.model.mlSelected?'ML selected':'Statistical model selected'):'Needs 56 completed days'}</b></div>
-      <div class="why" style="margin-top:14px"><b style="font-size:13.5px">How this works</b><p class="tiny muted">Locally compares weighted, seasonal, trend, smoothing, intermittent and (with sufficient history) trained ridge regression using earlier rolling validation windows. The final 14 days are held out for historical evaluation. The chosen model is refitted on all available history. Weather and saved event adjustments are heuristic and not part of backtested accuracy. A forecast is not a guarantee; no-sales days, stockouts and incomplete records affect results. Today is a full-day projection.</p></div>
+      <div class="why" style="margin-top:14px"><b style="font-size:13.5px">How this works</b><p class="tiny muted">Locally compares weighted, seasonal, trend, smoothing, intermittent and (with sufficient history) trained ridge regression using earlier rolling validation windows. The final 14 days are held out for historical evaluation. The chosen model is refitted on all available history. Net negative daily demand is floored at zero. Logged missed demand is included. Weather and saved event adjustments are heuristic and not part of backtested accuracy. A forecast is not a guarantee; no-sales days, stockouts and incomplete records affect results. Today is a full-day projection.</p></div>
     </div></div>
     <div class="grid" style="gap:16px">
       <div class="ai"><h3>${logo(18)} Insight</h3>
@@ -1828,8 +1828,8 @@ function rbBacktest(h,kind,start,end){
  return {error,actual,bias,count,wape:actual>0?100*error/actual:null,mae:count?error/count:null};
 }
 function ssAdaptive(h,days){
- if(!Array.isArray(h)||h.some(v=>!Number.isFinite(v)||v<0))throw Error('Forecast history must contain valid non-negative daily demand.');
- h=h.slice(-365);days=Math.max(1,Math.ceil(days));
+ if(!Array.isArray(h)||h.some(v=>!Number.isFinite(v)))h=[];
+ h=h.slice(-365).map(v=>Math.max(0,v));days=Math.max(1,Math.ceil(days));
  const names={weighted:'Weighted moving average',seasonal:'Weekly seasonal baseline',trend:'Damped recent trend',smooth:'Exponential smoothing',intermittent:'Intermittent demand (TSB)',ridge:'ML · Ridge regression'};
  if(h.length<14)return {name:'Manual reorder threshold',kind:'manual',daily:Array(days).fill(0),wape:null,baselineWape:null,count:0,mae:null,trainingDays:h.length,mlEligible:false,mlSelected:false};
  const cache=ssAdaptive.cache||(ssAdaptive.cache=new Map()),key=JSON.stringify(h);
@@ -4579,10 +4579,13 @@ function rbv2SetProfile(n){RBV2.profile=Number(n);rbv2Status(RBV2.profile<4?'On-
 function rbv2ReleasePdf(){for(const url of RBV2.pdfUrls)URL.revokeObjectURL(url);RBV2.pdfUrls.clear();}
 
 const rbv2Num=x=>typeof x==='number'&&Number.isFinite(x)?Math.round(x*100)/100:null;
-function rbv2Snapshot(store){
+function rbv2CheckScope(store){
  if(!ssReady||!['demo','real'].includes(ssMode))throw Error('Open a demo or real account first.');
  if(!ssDemo&&!DB.clean)throw Error('This older workspace still contains sample records. Use Start real inventory / remove demo before asking AI to analyse actual records. No records were changed.');
  if(!STORES.some(s=>s.id===store))throw Error('Select a valid store.');
+}
+function rbv2Snapshot(store){
+ rbv2CheckScope(store);
  const inventory=[],daily=[],receipts=[],product_sales=[],inbound=[],forecast_daily=[],purchase_orders=[],expiry=[],waste=[];
  const items=DB.inventory.filter(i=>i.store===store);
  for(const it of items){
@@ -4632,14 +4635,15 @@ function rbv2Open(store){
 function rbv2AskOrder(){
  if(RBV2.busy||RBV2.pending)return;
  try{
-  rbv2Snapshot(RBV2.store);const report=rbv2OrderReport(RBV2.store,'Next order');
+  rbv2CheckScope(RBV2.store);const report=rbv2OrderReport(RBV2.store,'Next order');
   RBV2.history.push({role:'user',content:'Prepare my next order as a PDF'});
   RBV2.history.push({role:'assistant',content:report.rows.length?'Your calculated next-delivery purchase recommendation is ready. Review the quantities and supplier details before approving.':'There are no eligible forecast-based purchases in this order. Check missing history, existing drafts and your budget in the PDF.',report,evidence:[]});rbv2Render();
   rbv2Status('Order report ready · '+(ssDemo?'Demo':'Real')+' · No chat model required');
- }catch(e){rbv2Status(esc(e.message));}
+ }catch(e){rbv2Status(e.message);}
 }
 function rbv2OrderRequested(q){return /\b(?:next|upcoming|recommended|suggested)\s+(?:purchase\s+|stock\s+|supplier\s+)?order\b|\b(?:pdf|download|export|report)\b.{0,60}\b(?:reorder|order|replenishment|purchase)\b|\b(?:reorder|order|replenishment|purchase)\b.{0,60}\b(?:pdf|download|export|report)\b/i.test(q);}
 function rbv2OrderReport(store,q){
+ rbv2CheckScope(store);
  const keys=[...new Set(DB.inventory.filter(it=>it.store===store).map(it=>it.sup))];
  const groups=keys.map(sup=>{const rows=ssBasketRows(store,sup);return {store,sup,rows,lines:rows.filter(x=>x.qty>0)};});
  const amount=q.match(/(?:£|GBP\s*)\s*([\d,]+(?:\.\d{1,2})?)/i)||q.match(/\b([\d,]+(?:\.\d{1,2})?)\s*(?:pounds|GBP)\b/i);
