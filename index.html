@@ -4564,12 +4564,33 @@ function rbv2Render(){const log=$('#rbv2Log');if(!log)return;log.innerHTML=RBV2.
 function rbv2Status(t){const el=$('#rbv2Status');if(el)el.textContent=t;}
 function rbv2Change(store){RBV2.store=store;RBV2.epoch++;RBV2.history=[];rbv2Render();}
 function rbv2Clear(){rbv2Change(RBV2.store);}
+async function rbv2OllamaCheck(profile){
+ const model=profile===5?'qwen2.5:7b':'qwen2.5:3b';
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+ rbv2Status('Checking Ollama on this computer. Allow loopback/local network access if prompted.');
+ try{
+  const r=await fetch('http://127.0.0.1:11434/api/tags',{targetAddressSpace:'loopback',credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
+  if(!r.ok)throw Error('Ollama responded with HTTP '+r.status+'. Check OLLAMA_ORIGINS for '+location.origin);
+  const d=await r.json();
+  if(!Array.isArray(d.models))throw Error('Local server did not return an Ollama model list.');
+  if(!d.models.some(x=>x.name===model||x.model===model))throw Error('Ollama is connected, but '+model+' is not installed. Run: ollama pull '+model);
+  rbv2Status('Ollama connected · '+model+' installed. Starting inference…');
+ }catch(e){
+  if(e instanceof TypeError){
+   let denied=false;try{denied=(await navigator.permissions.query({name:'loopback-network'})).state==='denied';}catch(_){}
+   if(denied)throw Error('Browser loopback access blocked. Open site settings, allow Loopback network (or Local network access), then reload.');
+   throw Error('Cannot reach Ollama from this website. Open http://127.0.0.1:11434 in another tab. If it says Ollama is running, allow this origin in OLLAMA_ORIGINS and restart Ollama: '+location.origin);
+  }
+  if(e.name==='AbortError')throw Error('Ollama did not respond within 12 seconds. Check that it is running.');
+  throw e;
+ }finally{clearTimeout(timer);}
+}
 async function rbv2OllamaBridge(m){
  const worker=RBV2.worker,pending=RBV2.pending,d=m.data||{};
  if(!worker||!pending||pending.id!==m.id||!['qwen2.5:3b','qwen2.5:7b'].includes(d.model)||!Array.isArray(d.messages))return;
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),180000);
  try{
-  const response=await fetch('http://127.0.0.1:11434/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:d.model,messages:d.messages,stream:false,keep_alive:'10m',...(d.json?{format:'json'}:{}),options:{temperature:0.1,num_ctx:8192,num_predict:Math.min(700,Math.max(32,Number(d.max)||650))}}),credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
+  const response=await fetch('http://127.0.0.1:11434/api/chat',{targetAddressSpace:'loopback',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:d.model,messages:d.messages,stream:false,keep_alive:'10m',...(d.json?{format:'json'}:{}),options:{temperature:0.1,num_ctx:8192,num_predict:Math.min(700,Math.max(32,Number(d.max)||650))}}),credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
   if(!response.ok)throw Error('Ollama HTTP '+response.status+(response.status===404?' — pull the selected model first.':response.status===403?' — allow this website in OLLAMA_ORIGINS and restart Ollama.':''));
   const data=await response.json();if(typeof data.message?.content!=='string'||!data.message.content.trim())throw Error('Ollama returned no answer.');
   if(RBV2.worker===worker&&RBV2.pending===pending)worker.postMessage({action:'ollama-result',id:m.id,requestId:d.requestId,content:data.message.content});
@@ -4588,13 +4609,20 @@ function rbv2Request(action,payload){
  }
  return new Promise((resolve,reject)=>{const id=++RBV2.seq;const timer=setTimeout(()=>{RBV2.worker?.terminate();RBV2.worker=null;RBV2.pending=null;reject(Error('Model operation timed out. Retry or select the smaller model.'));},900000);RBV2.pending={id,resolve,reject,timer};RBV2.worker.postMessage({id,action,payload});});
 }
-async function rbv2Connect(){try{rbv2Status(RBV2.profile>=4?'Testing local Ollama…':'Loading browser AI…');const r=await rbv2Request('load',{profile:RBV2.profile});rbv2Status('Model inference tested · '+r.model+' · '+r.sample);}catch(e){rbv2Status('Model test failed: '+e.message);}}
+async function rbv2Connect(){
+ if(RBV2.pending||RBV2.busy)return;RBV2.busy=true;const profile=RBV2.profile,epoch=RBV2.epoch;
+ try{
+  if(profile>=4)await rbv2OllamaCheck(profile);else rbv2Status('Loading browser AI…');
+  if(epoch!==RBV2.epoch)return;
+  const r=await rbv2Request('load',{profile});rbv2Status('Model inference tested · '+r.model+' · '+r.sample);
+ }catch(e){rbv2Status('Model test failed: '+e.message);}finally{RBV2.busy=false;}
+}
 async function rbv2Send(){
- const input=$('#rbv2Input');if(!input||RBV2.pending)return;const question=input.value.trim();if(!question)return;
- const epoch=RBV2.epoch,history=RBV2.history.slice(-4).map(({role,content})=>({role,content}));RBV2.history.push({role:'user',content:question});input.value='';rbv2Render();$('#rbv2Send').disabled=true;
- try{rbv2Status(RBV2.profile>=4?'Preparing store analytics and Ollama…':'Preparing store analytics and browser model…');const r=await rbv2Request('chat',{...rbv2Snapshot(RBV2.store),profile:RBV2.profile,question,history});if(epoch!==RBV2.epoch||!$('#rbv2Log'))return;RBV2.history.push({role:'assistant',content:String(r.answer),evidence:r.evidence});rbv2Render();rbv2Status('Ready · '+r.model+' · '+r.evidence.length+' calculated queries');}
+ const input=$('#rbv2Input');if(!input||RBV2.pending||RBV2.busy)return;const question=input.value.trim();if(!question)return;
+ const profile=RBV2.profile;RBV2.busy=true;const epoch=RBV2.epoch,history=RBV2.history.slice(-4).map(({role,content})=>({role,content}));RBV2.history.push({role:'user',content:question});input.value='';rbv2Render();$('#rbv2Send').disabled=true;
+ try{if(profile>=4)await rbv2OllamaCheck(profile);if(epoch!==RBV2.epoch)return;rbv2Status(profile>=4?'Preparing store analytics and Ollama…':'Preparing store analytics and browser model…');const r=await rbv2Request('chat',{...rbv2Snapshot(RBV2.store),profile,question,history});if(epoch!==RBV2.epoch||!$('#rbv2Log'))return;RBV2.history.push({role:'assistant',content:String(r.answer),evidence:r.evidence});rbv2Render();rbv2Status('Ready · '+r.model+' · '+r.evidence.length+' calculated queries');}
  catch(e){if(epoch===RBV2.epoch)rbv2Status('AI could not answer: '+e.message);}
- finally{const b=$('#rbv2Send');if(b)b.disabled=false;}
+ finally{RBV2.busy=false;const b=$('#rbv2Send');if(b)b.disabled=false;}
 }
 
 function ssaCancel(){SSA.plan=null;ssaRender();}
